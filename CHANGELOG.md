@@ -10,6 +10,16 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-05
+
+### Fixed
+
+- **`/interview` on a brand-new app pointed you at `/build`,** which would start building with nothing set up. It now suggests `/bootstrap-project` when the app isn't set up yet; bootstrap picks up the approved spec and skips its own interview.
+
+### Changed
+
+- The lifecycle diagram shows the path for an important app: `/interview` first, then `/bootstrap-project`. The guide and README say the same.
+
 ## [3.4.0] - 2026-12-05
 
 Published as a public template repository, under the name `jay-ahuja-framework`.

@@ -28,7 +28,7 @@ The template is a GitHub repository of instructions, not code. Every new app sta
 | `/explain-code <target>`                                 | When you want to understand something                                         | A walkthrough of how that code works and what to check in it                              |
 | `/parallel-plan`, `/implement-task`, `/review-integrate` | Rarely: a big feature that splits into independent parts                      | 2–3 agents building at once, then reviewed and merged                                     |
 
-The lifecycle: **set up once → `/bootstrap-project` (with a quick interview) → `/interview` before big features → loop on `/build`** (`/debug` when something breaks, `/handoff` at the end of each session) **→ `/polish` → deploy.**
+The lifecycle: **set up once → `/bootstrap-project` (with a quick interview, or after a full `/interview` for an important app) → `/interview` before big features → loop on `/build`** (`/debug` when something breaks, `/handoff` at the end of each session) **→ `/polish` → deploy.**
 
 ![The project lifecycle: all 15 commands and how they connect](images/lifecycle.png)
 
@@ -60,6 +60,7 @@ A new app goes from idea to a running, tested skeleton in about 20–30 minutes,
    ```
    /bootstrap-project a reading list where I add books and mark them read
    ```
+   **For an app that matters,** start with `/interview <idea>` instead. It asks many more questions, covering every flow, edge case and non-goal, and writes the spec without touching code. Approve it, `/clear`, then run `/bootstrap-project`: it finds the approved spec and skips its own quick interview (step 3).
 3. **Answer the interview.** Bootstrap runs a quick /interview: a few rounds of multiple-choice questions, each with a recommended answer you can accept. Your answers become a spec in docs/specs/. Answer briefly and concretely, for example: "just me, no accounts. v1 = add books, mark read, delete, filter. no ratings or search. local first, deploy later." The **non-goals** answer matters most, because it stops Claude from building things you didn't ask for.
 4. **Approve the proposal.** Claude reads back the spec, then proposes the stack, the folder layout and a first milestone of 3–6 `/build` steps. Read the milestone list carefully: it's your roadmap. Change anything you disagree with, then say **go**.
 5. **Let it set things up.** Without further input, Claude:
@@ -336,6 +337,7 @@ Claude handles the typing, testing and checking. You keep the decisions and anyt
 # New app
 GitHub → your template → Use this template → git clone → cd → npm install → claude
 /bootstrap-project <one-sentence idea>       quick interview → approve milestones → "go"
+  (important app: /interview <idea> → approve spec → /clear → /bootstrap-project)
 
 # Big feature or open questions: plan first
 /interview <feature>                         answer rounds → confirm the read-back → /clear
