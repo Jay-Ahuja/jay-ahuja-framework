@@ -4,6 +4,7 @@ description: Default loop for building a feature or change end to end in one ses
 argument-hint: <what to build> | <docs/specs/file.md> milestone <n>
 disable-model-invocation: true
 ---
+
 Build: $ARGUMENTS
 
 1. **Orient.**
@@ -15,11 +16,12 @@ Build: $ARGUMENTS
      - If it's big or has open product decisions (new flows, data model changes, permissions, more than ~8 files), recommend `/interview` first. Proceed only if the user says so.
 2. **Plan briefly** in chat: files to touch, approach, how you'll verify it (which unit tests, which e2e test). If it touches more than ~8 files, changes the data model, or adds a significant dependency, stop and get approval. If it clearly splits into independent parts, suggest `/parallel-plan` instead.
 3. **Build test-first, one vertical slice at a time** (red → green → refactor):
-   1. **Red:** write the test for the next behaviour (unit for logic, e2e for anything a user sees or clicks). Run it, and confirm it fails **for the right reason**: the behaviour is missing, not a typo or import error. Make sure it exercises and asserts *every* behaviour its title names.
+   1. **Red:** write the test for the next behaviour (unit for logic, e2e for anything a user sees or clicks). Run it, and confirm it fails **for the right reason**: the behaviour is missing, not a typo or import error. Make sure it exercises and asserts _every_ behaviour its title names.
    2. **Green:** write the least code that makes it pass.
    3. **Refactor** with the tests green: names from docs/GLOSSARY.md, no duplication. Then run checks and make a local commit.
 
    Each slice should cut through the real stack: start with the happy path end to end, then edge cases and states. Purely visual styling can be tested after. Follow `.claude/rules/`.
+
 4. **Verify for real.**
    - All tests green, including failure paths. The red step already proved the key tests can fail; for any test written after the code, break the key line once to prove it.
    - If UI or routes changed:
@@ -39,9 +41,11 @@ Build: $ARGUMENTS
    - focus areas (the riskiest parts)
 
    Fix blockers and should-fixes, then re-run the checks. Add any assumptions it spots to the Assumptions section. **If the reviewer can't be spawned**, say so plainly in your report. Don't present a self-review as a review.
+
 7. Commit the fixes.
 
 Report:
+
 - What was built, and how to try it
 - Commits made
 - Checks, e2e and their actual results
