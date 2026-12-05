@@ -4,6 +4,7 @@ description: Find and fix a bug methodically — reproduce, locate the root caus
 argument-hint: <symptom, error message or steps>
 disable-model-invocation: true
 ---
+
 Bug: $ARGUMENTS
 
 1. **Reproduce.** Make it fail on purpose: a failing unit test, an e2e test, or a command. For UI bugs, write the e2e test first. If you can't reproduce it, say what you tried and ask for the missing detail before changing any code.

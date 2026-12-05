@@ -4,6 +4,7 @@ description: Parallel mode, step 2 — implement one task file inside its own wo
 argument-hint: <docs/tasks/NN-slug.md>
 disable-model-invocation: true
 ---
+
 Task file: $ARGUMENTS
 
 1. **Read and check your setup.**

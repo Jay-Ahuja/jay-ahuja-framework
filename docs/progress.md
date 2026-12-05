@@ -1,4 +1,5 @@
 # Progress
+
 Rewritten by /handoff and updated by /build. Keep it short.
 
 ## Working now
@@ -8,6 +9,7 @@ Rewritten by /handoff and updated by /build. Keep it short.
 ## Blockers / known bugs
 
 ## Next step
+
 Run `/bootstrap-project <your app idea>`.
 
 ## Last checked

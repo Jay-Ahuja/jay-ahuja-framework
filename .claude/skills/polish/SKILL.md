@@ -4,6 +4,7 @@ description: Quality pass on the running app before showing it to anyone — scr
 argument-hint: [page, flow or area — defaults to recent changes]
 disable-model-invocation: true
 ---
+
 Polish: $ARGUMENTS (if empty, the screens touched by recent commits).
 
 1. **Capture every state** with a Playwright spec: create `e2e/polish.spec.ts` or extend it, run it with `npm run e2e`, and seed history with the project's seed helper. For each screen in scope, screenshot:
@@ -12,6 +13,7 @@ Polish: $ARGUMENTS (if empty, the screens touched by recent commits).
    - signed out, if relevant
 
    Take each at **375px and desktop**, in **light and dark**. Save them to `test-results/polish/` (gitignored).
+
 2. **Look at every screenshot** (open the images), then check:
    - No horizontal overflow; nothing clipped or cramped. Do labels and buttons squeeze the content on phones?
    - Spacing, alignment and typography consistent with the design tokens.

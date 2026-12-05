@@ -3,6 +3,7 @@ name: explain-code
 description: Explain how a piece of code works, for learning and for reviewing AI-written code with confidence.
 argument-hint: <file, feature or "last commit">
 ---
+
 Explain: $ARGUMENTS (for "last commit", use `git show HEAD`).
 
 1. **Big picture first:** what it does and where it sits in the app, in 2–3 sentences.
