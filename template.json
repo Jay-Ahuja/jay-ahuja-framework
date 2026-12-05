@@ -1,6 +1,6 @@
 {
   "$comment": "Which files are the template's, which ones /template-sync keeps in sync in your apps, and which ones need a careful merge. Everything not listed belongs to the app.",
-  "name": "claude-code-app-template",
+  "name": "jay-ahuja-framework",
   "templateOnly": [
     "README.md",
     "CONTRIBUTING.md",

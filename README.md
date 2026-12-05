@@ -1,10 +1,10 @@
-# Claude Code App Template
+# Jay Ahuja Framework
 
 **A complete, tested workflow for building polished apps with Claude Code, from a one-sentence idea to a live URL.** It plans before it builds, writes the tests first, gets every change independently reviewed, and keeps getting better with each project.
 
-[![Template CI](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/template-ci.yml/badge.svg)](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/template-ci.yml)
-[![Harness smoke (latest Next.js)](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/harness-smoke.yml)
-[![Release](https://img.shields.io/github/v/release/YOUR-USERNAME/claude-code-app-template)](https://github.com/YOUR-USERNAME/claude-code-app-template/releases)
+[![Template CI](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/template-ci.yml/badge.svg)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/template-ci.yml)
+[![Harness smoke (latest Next.js)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/harness-smoke.yml)
+[![Release](https://img.shields.io/github/v/release/YOUR-USERNAME/jay-ahuja-framework)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![The project lifecycle: bootstrap once, loop on /build, and let everything else feed it](docs/images/lifecycle.png)

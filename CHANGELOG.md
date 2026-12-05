@@ -12,7 +12,7 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [3.4.0] - 2026-12-05
 
-Published as a public template repository.
+Published as a public template repository, under the name `jay-ahuja-framework`.
 
 ### Added
 
