@@ -2,9 +2,9 @@
 
 **A complete, tested workflow for building polished apps with Claude Code, from a one-sentence idea to a live URL.** It plans before it builds, writes the tests first, gets every change independently reviewed, and keeps getting better with each project.
 
-[![Template CI](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/template-ci.yml/badge.svg)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/template-ci.yml)
-[![Harness smoke (latest Next.js)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/actions/workflows/harness-smoke.yml)
-[![Release](https://img.shields.io/github/v/release/YOUR-USERNAME/jay-ahuja-framework)](https://github.com/YOUR-USERNAME/jay-ahuja-framework/releases)
+[![Template CI](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml/badge.svg)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/template-ci.yml)
+[![Harness smoke (latest Next.js)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/Jay-Ahuja/jay-ahuja-framework/actions/workflows/harness-smoke.yml)
+[![Release](https://img.shields.io/github/v/release/Jay-Ahuja/jay-ahuja-framework)](https://github.com/Jay-Ahuja/jay-ahuja-framework/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![The project lifecycle: bootstrap once, loop on /build, and let everything else feed it](docs/images/lifecycle.png)
@@ -59,7 +59,7 @@ The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every com
 
 ## How it stays trustworthy
 
-- **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). The [Shelf example app](https://github.com/YOUR-USERNAME/shelf) shows the whole loop in its git history: bootstrap, builds written test-first, reviewer findings and their fixes, a retro.
+- **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). The [Shelf example app](https://github.com/Jay-Ahuja/shelf) shows the whole loop in its git history: bootstrap, builds written test-first, reviewer findings and their fixes, a retro.
 - **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus 48 tests for the git-guard hook and the sync script.
 - **A weekly run against the latest Next.js.** It applies `docs/reference/` to a fresh `create-next-app` and runs everything: checks, build, browser tests twice, live mode and the pre-commit hook. When a framework release breaks something, the badge goes red before your next app does.
 
