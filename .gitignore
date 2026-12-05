@@ -9,8 +9,9 @@ node_modules/
 .venv/
 __pycache__/
 .pytest_cache/
-dist/
-build/
+# build output at the repo root only (an unanchored `build/` also matched .claude/skills/build/)
+/dist/
+/build/
 
 # browser tests
 test-results/

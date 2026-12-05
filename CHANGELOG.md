@@ -28,6 +28,7 @@ Published as a public template repository.
 
 ### Fixed
 
+- **`/build` was never committed.** The `.gitignore` line `build/` (meant for build output) also matched `.claude/skills/build/`. Every git copy of the template, and every app made from one, silently lacked the main command; only folder copies such as zips had it. Now anchored to `/build/` and `/dist/`, and the template check fails on any shipped file that git would ignore. Found by running the checker on a fresh clone.
 - Five skills had an `argument-hint` starting with `[`, which YAML reads as a list instead of text: `/retro`, `/polish`, `/deploy`, `/architecture-review`, `/review-integrate`. Found by the new frontmatter check.
 
 ## [3.3.0] - 2026-12-05

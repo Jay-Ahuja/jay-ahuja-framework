@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Consistency checks for the template itself (run by template CI): node scripts/template/check.mjs
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -156,6 +157,32 @@ const version = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
 const top = /^## \[(\d+\.\d+\.\d+)\]/m.exec(fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8"));
 if (!top) err("CHANGELOG.md", 'no "## [x.y.z] - date" entry found');
 else if (top[1] !== version) err("VERSION", `is ${version} but the newest CHANGELOG entry is ${top[1]}`);
+
+// --- 5. Nothing the template ships may be ignored by git (or it silently never reaches GitHub) ---
+try {
+  const ignored = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "--others",
+      "--ignored",
+      "--exclude-standard",
+      "--",
+      ".claude",
+      "docs",
+      "scripts",
+      "tests",
+      ".github",
+    ],
+    { cwd: ROOT, stdio: ["ignore", "pipe", "ignore"] },
+  )
+    .toString()
+    .split("\n")
+    .filter(Boolean);
+  for (const f of ignored) err(f, "is ignored by .gitignore, so it would never be committed or reach GitHub");
+} catch {
+  // not a git checkout (e.g. an unzipped copy): nothing to check
+}
 
 // --- report ---------------------------------------------------------------------------------
 if (errors.length) {
