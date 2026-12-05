@@ -1,0 +1,21 @@
+name: New skill or improvement
+description: Propose a new command, rule, or change to the workflow.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: A real situation where the current workflow cost time or let a bug through.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would change?
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: How could it be checked on a real project?

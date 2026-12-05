@@ -23,6 +23,7 @@ The template is a GitHub repository of instructions, not code. Every new app sta
 | `/handoff`                                               | When you stop for the day                                                     | An up-to-date progress.md, so the next session picks up instantly                         |
 | `/retro [since]`                                         | After a session or milestone                                                  | The fixes to rules, skills and tests that stop the same problem from happening again      |
 | `/architecture-review`                                   | Every few milestones                                                          | The 3–5 structural changes most worth making, ranked                                      |
+| `/template-sync`                                         | After you release a new template version                                      | The app upgraded to it, with your customisations kept                                     |
 | `/deploy [host]`                                         | When you're ready to go live                                                  | A live URL, after production fixes, a guided account setup and live tests                 |
 | `/explain-code <target>`                                 | When you want to understand something                                         | A walkthrough of how that code works and what to check in it                              |
 | `/parallel-plan`, `/implement-task`, `/review-integrate` | Rarely: a big feature that splits into independent parts                      | 2–3 agents building at once, then reviewed and merged                                     |
@@ -36,19 +37,14 @@ The lifecycle: **set up once → `/bootstrap-project` (with a quick interview) �
 This takes about 15 minutes, and you only ever do it once.
 
 1. **Install the tools.** You need Git, Node.js (version 22 or newer), the GitHub CLI (`gh`, signed in with `gh auth login`) and Claude Code, signed in. For Claude Code's installation steps, follow the current guide at https://docs.claude.com.
-2. **Put the template on GitHub as a template repository.** From this folder, run:
-   ```sh
-   git init -b main
-   git add .
-   git commit -m "Initialize AI development template"
-   gh repo create ai-dev-template --private --source=. --remote=origin --push
-   gh repo edit --template
-   ```
+2. **Get your own copy of the template.** This copy is _your_ template: your stack and your policies, inherited by every app you make.
+   - **Fork it** (recommended). A fork keeps the version tags that `/template-sync` uses to compare versions, and lets you pull upstream releases later. Then, in your fork's settings, tick **Template repository**.
+   - Or click **Use this template**. That copies the files but **not the history or tags**, so tag your copy before making any apps: `git tag -a v$(cat VERSION) -m "start" && git push --follow-tags`.
 3. **Choose your default stack.** In `docs/architecture.md`, fill in **Preferred default stack**, for example `Next.js + TypeScript + Tailwind, SQLite locally, Vitest + Playwright`. Using the same stack every time is the biggest speed-up there is: Claude gets it right, and the tested browser-testing setup in `docs/reference/` applies directly.
 4. **Choose your merge policy.** In `docs/guardrails.md`, tick one box. Either Claude asks before merging finished work into your local main branch (the default), or it may merge when every review and check passes. Pushing to GitHub always needs your approval either way.
-5. **Commit and push** those two edits. From now on, every new app inherits them.
+5. **Commit, tag and push** those two edits (`git tag -a v3.4.1 -m "my defaults"`, then `git push --follow-tags`). From now on, every new app inherits them.
 
-Whenever you improve the template (a new rule, a better skill), change it in this repository. Apps you've already created keep their own copy.
+Whenever you improve the template (a new rule, a better skill), change it in your template repository and tag a new version (see MAINTAINING.md). Apps you've already created get the change with `/template-sync`.
 
 ## Starting a new app
 
@@ -232,6 +228,16 @@ It traces each problem to a cause in the _environment_ (a missing rule, a vague 
 
 It writes a ranked report with 3–5 opportunities (the problem with evidence, the proposed shape, payoff, cost and risk), and asks which one you want. The one you pick becomes a normal `/build refactor: ...`, or an `/interview` if it changes behaviour. It writes no code itself.
 
+### Keeping older apps up to date: /template-sync
+
+Apps built months ago don't get template improvements on their own. Run `/template-sync` in the app. It reads the `Template: <url> vX.Y.Z` line in CLAUDE.md, explains what changed (from the CHANGELOG) and shows the plan before touching anything:
+
+- **files you never changed** (skills, the guide, hooks) update automatically
+- **files you changed and the template also changed** get a 3-way merge draft. Claude resolves it with you, keeping your edit and the template's fix.
+- **files that are partly yours** (CLAUDE.md, settings.json, rules, guardrails) get the template's change _folded into_ your version. Your commands, permissions and path globs stay.
+
+Then it runs every check and the browser tests, and commits as `chore: sync template v3.3.0 → v3.4.0`.
+
 ## Big features: parallel mode
 
 Use parallel mode only when a feature splits into parts that barely touch each other, for example user accounts and a marketing landing page. If both parts would change the same database tables, pages or layout, use `/build` instead: it's faster overall. Two or three agents at once is the most one person can usefully supervise.
@@ -350,6 +356,7 @@ claude --worktree <slug> → /implement-task docs/tasks/NN-<slug>.md   (one term
 # Keep it healthy
 /retro                                       after a session or milestone
 /architecture-review                         every few milestones
+/template-sync                               after a new template release
 
 # Deploy
 /deploy → approve plan → bash scripts/deploy-wizard.sh (your terminal) → approve push

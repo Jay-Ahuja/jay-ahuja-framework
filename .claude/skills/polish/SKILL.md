@@ -1,7 +1,7 @@
 ---
 name: polish
 description: Quality pass on the running app before showing it to anyone — screenshots of every state, responsiveness, accessibility, perceived speed, copy and rough edges.
-argument-hint: [page, flow or area — defaults to recent changes]
+argument-hint: "[page, flow or area — defaults to recent changes]"
 disable-model-invocation: true
 ---
 

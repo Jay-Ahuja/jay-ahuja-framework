@@ -1,0 +1,29 @@
+name: Skill or rule didn't work
+description: A command did the wrong thing, skipped a step, or the docs were wrong.
+labels: [bug]
+body:
+  - type: input
+    id: command
+    attributes:
+      label: Which command or file?
+      placeholder: /build, .claude/rules/testing.md, docs/GUIDE.md …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Template version
+      description: The "Template:" line at the top of your app's CLAUDE.md.
+      placeholder: v3.4.0
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what should have happened?
+      description: Paste the relevant part of the session or report if you can. Remove anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Proposed fix (optional)
+      description: If /retro suggested one, paste it from docs/retro-for-template.md.

@@ -1,6 +1,38 @@
 # Changelog
 
-## v3.3 (2026-12-05): ideas from Matt Pocock's skills, each checked on a real project
+All notable changes to this template. Versions follow [Semantic Versioning](https://semver.org/):
+
+- **patch:** wording and doc fixes
+- **minor:** new skills or rules
+- **major:** changes an existing app must adapt to
+
+Each entry says what changed and the real problem that prompted it. Apps record their version in CLAUDE.md; `/template-sync` uses these entries to explain an upgrade.
+
+## [Unreleased]
+
+## [3.4.0] - 2026-12-05
+
+Published as a public template repository.
+
+### Added
+
+- **`/template-sync`** and `scripts/template-sync.mjs`: pull later template improvements into an app built from an earlier version. The script compares three copies of each file: the version the app started from, the latest version, and the app's own copy. Files you never changed update automatically. Files you changed get a merge draft, and the files that are partly yours (CLAUDE.md, settings.json, rules, guardrails) get the upstream diff to fold in. Tested with throwaway git repos, and on Shelf (v3.0.0 → v3.4.0).
+- **`template.json`**: lists which files belong to the template only, which ones are synced, and which ones are merged.
+- **Template CI:** consistency checks (frontmatter, slash commands, file references and links, manifest, version), 48 tests (the git-guard hook and template-sync), shellcheck and Prettier.
+- **A weekly harness smoke test:** a fresh `create-next-app@latest`, plus `docs/reference/` applied as its README says, plus every check, the build, e2e twice, live mode and the pre-commit hook. A framework change that breaks the template shows up as a red run, not as a broken new app.
+- `VERSION`, `LICENSE` (MIT), `CONTRIBUTING.md`, `MAINTAINING.md`, `SECURITY.md`, issue and PR templates, and a README that works as a landing page.
+
+### Changed
+
+- Bootstrap records `Template: <repo URL> v<VERSION>` in CLAUDE.md, and removes the template-only files from new apps.
+
+### Fixed
+
+- Five skills had an `argument-hint` starting with `[`, which YAML reads as a list instead of text: `/retro`, `/polish`, `/deploy`, `/architecture-review`, `/review-integrate`. Found by the new frontmatter check.
+
+## [3.3.0] - 2026-12-05
+
+Ideas from Matt Pocock's skills, each checked on a real project.
 
 - **`grilling`** (background skill) now holds the interview technique. `/interview` and `/bootstrap-project` both use it, instead of one skill reading another's file. It also covers **throwaway prototypes** for visual decisions and **glossary** terms (`docs/GLOSSARY.md`).
 - **Tracer-bullet milestones:** milestone 1 is the thinnest end-to-end path, and every milestone leaves the app working.
@@ -18,7 +50,7 @@
 - `docs/GUIDE.md` includes the lifecycle diagram (`docs/images/lifecycle.png`) showing all 14 commands.
 - The reviewer now also checks accessibility (errors on the right field; focus, Escape and focus return), which reviews kept finding.
 
-## v3.2 (2026-12-05)
+## [3.2.0] - 2026-12-05 (untagged)
 
 - **New `/interview` skill: plan before building.** It questions you relentlessly, round by round, with a recommended answer for each question, until every decision is made, then writes `docs/specs/NN-<slug>.md`. The spec covers scope, flows, data, edge cases, UI states, testable acceptance criteria, a milestone plan and a decision log. It writes no code, and it hands off to a fresh session to build. Inspired by Matt Pocock's `grill-me` and Thariq Shihipar's spec-interview workflow.
 - `docs/specs/TEMPLATE.md`: the spec format.
@@ -27,11 +59,13 @@
 - `/parallel-plan` uses the spec's parallel-safe milestones. The reviewer treats spec decisions and acceptance criteria as the bar.
 - CLAUDE.md, README and GUIDE updated.
 
-## v3.1 (2026-12-05)
+## [3.1.0] - 2026-12-05 (untagged)
 
 - Added `docs/GUIDE.md`: a step-by-step guide for the human, from one-time setup through `/bootstrap-project`, the `/build` loop, `/debug`, `/polish`, `/handoff`, parallel mode and deployment.
 
-## v3: fixes from the Streaks run (2026-12-05)
+## [3.0.0] - 2026-12-05
+
+Fixes from the Streaks run.
 
 Each change below fixes a problem found while building Streaks with v2. A fresh project ("Shelf") was then bootstrapped from v3 to check the fixes.
 
@@ -95,3 +129,16 @@ Each change below fixes a problem found while building Streaks with v2. A fresh 
   - No server was left running and no temp databases were left behind.
 - **A real `/build` with the new review brief:** the reviewer ran e2e with `--repeat-each=2` and found an order-dependent test in the harness itself. That fix is now in the reference harness and the testing rule. It passed 12 of 12.
 - **Found while checking:** reference files left in a bootstrapped project broke typecheck (6 errors). Bootstrap now deletes `docs/reference/` after copying.
+
+## [2.0.0] - 2026-12-05
+
+### Changed
+
+- Rebuilt for a solo developer. `/build` is the default single-agent loop (plan, implement, check, review, commit). Parallel mode (`/parallel-plan`, `/implement-task`, `/review-integrate`) is opt-in.
+- Real permissions in `settings.json`, commands in CLAUDE.md, a read-only reviewer that can see diffs, skills with numbered steps and stopping points, and `/debug` and `/polish`.
+
+## [1.0.0] - 2026-12-05 (the version this repo started from)
+
+### Added
+
+- First version: CLAUDE.md, architect, developer and reviewer agents, plan, implement, review and handoff skills, docs as memory, and task files with owned paths.

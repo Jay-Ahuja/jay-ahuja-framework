@@ -1,0 +1,41 @@
+{
+  "$comment": "Which files are the template's, which ones /template-sync keeps in sync in your apps, and which ones need a careful merge. Everything not listed belongs to the app.",
+  "name": "claude-code-app-template",
+  "templateOnly": [
+    "README.md",
+    "CONTRIBUTING.md",
+    "MAINTAINING.md",
+    "SECURITY.md",
+    "template.json",
+    ".github/workflows/template-ci.yml",
+    ".github/workflows/harness-smoke.yml",
+    ".github/ISSUE_TEMPLATE/",
+    ".github/pull_request_template.md",
+    "tests/template/",
+    "scripts/template/"
+  ],
+  "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/"],
+  "managed": [
+    ".claude/skills/",
+    ".claude/agents/",
+    ".claude/hooks/",
+    ".claude/rules/testing.md",
+    "docs/GUIDE.md",
+    "docs/images/",
+    "docs/specs/TEMPLATE.md",
+    "docs/tasks/TEMPLATE.md",
+    "docs/reference/deploy-wizard.sh",
+    "docs/reference/pre-commit/",
+    "scripts/template-sync.mjs",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "merged": [
+    "CLAUDE.md",
+    ".claude/settings.json",
+    ".claude/rules/frontend.md",
+    ".claude/rules/backend.md",
+    "docs/guardrails.md",
+    ".gitignore"
+  ]
+}

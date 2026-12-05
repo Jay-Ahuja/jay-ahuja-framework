@@ -1,7 +1,7 @@
 ---
 name: retro
 description: After a session or milestone, find what slowed the work down or let bugs through, and propose concrete fixes to the environment (Gotchas, rules, skills, settings, test harness), most severe first. Marks which fixes belong in the template repo.
-argument-hint: [since <commit or date> — defaults to this session, else the last 20 commits]
+argument-hint: "[since <commit or date> — defaults to this session, else the last 20 commits]"
 disable-model-invocation: true
 ---
 

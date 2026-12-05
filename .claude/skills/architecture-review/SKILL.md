@@ -1,7 +1,7 @@
 ---
 name: architecture-review
 description: Every few milestones, find where the codebase is decaying (shallow modules, duplicated logic, tangled responsibilities, names drifting from the glossary) and propose the few changes worth making. Read-only until the user picks one.
-argument-hint: [area or folder — defaults to the whole app]
+argument-hint: "[area or folder — defaults to the whole app]"
 disable-model-invocation: true
 ---
 

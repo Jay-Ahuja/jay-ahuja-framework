@@ -20,3 +20,6 @@ playwright/.cache/
 
 # throwaway prototypes from /interview
 prototypes/
+
+# /template-sync review material (deleted after a sync)
+.template-sync/

@@ -1,68 +1,92 @@
-# AI Development Template
+# Claude Code App Template
 
-**New here? Read [docs/GUIDE.md](docs/GUIDE.md): every step from your first prompt to deployment.**
+**A complete, tested workflow for building polished apps with Claude Code, from a one-sentence idea to a live URL.** It plans before it builds, writes the tests first, gets every change independently reviewed, and keeps getting better with each project.
 
-A Claude Code workflow for a solo developer shipping polished apps quickly. Stack-agnostic until bootstrap picks one.
+[![Template CI](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/template-ci.yml/badge.svg)](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/template-ci.yml)
+[![Harness smoke (latest Next.js)](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/harness-smoke.yml/badge.svg)](https://github.com/YOUR-USERNAME/claude-code-app-template/actions/workflows/harness-smoke.yml)
+[![Release](https://img.shields.io/github/v/release/YOUR-USERNAME/claude-code-app-template)](https://github.com/YOUR-USERNAME/claude-code-app-template/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Daily use
+![The project lifecycle: bootstrap once, loop on /build, and let everything else feed it](docs/images/lifecycle.png)
 
-| Command                        | When                                                                                                                             |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `/bootstrap-project <idea>`    | Once per new app: scope, stack, scaffold, unit + browser tests, seed data, CI, fresh-clone check                                 |
-| `/interview <idea or feature>` | **Plan first:** grills you until every decision is made, then writes a detailed spec with milestones in `docs/specs/`. No code   |
-| `/build <feature>`             | **The default loop:** plan, implement, unit + e2e tests, update docs, independent review, commit                                 |
-| `/debug <symptom>`             | Something's broken: reproduce, root-cause, test, fix                                                                             |
-| `/polish [area]`               | Before showing anyone: screenshots of every state, mobile + dark, accessibility, perceived speed                                 |
-| `/handoff`                     | End of session: save the verified state and next step                                                                            |
-| `/retro [since]`               | After a session or milestone: finds what slowed you down or let bugs through and proposes fixes to the rules, skills and harness |
-| `/architecture-review`         | Every few milestones: the 3–5 structural changes that make the code easier to change next                                        |
-| `/deploy [host]`               | Going live: production fixes, an account-steps wizard, push (with approval), live smoke tests                                    |
-| `/explain-code <target>`       | Understand what was built, or review it with confidence                                                                          |
+## Why
 
-A typical session: `claude`, then `/build ...` a few times, `/polish`, `/handoff`.
+AI coding agents fail in predictable ways. Each command here exists to stop one of them:
 
-## Parallel mode (opt-in)
+| What goes wrong                               | What stops it                                                                                                                                                        |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| It builds something other than what you meant | `/interview` questions you until every decision is made, then writes a spec, before any code                                                                         |
+| It writes code that looks right but isn't     | `/build` writes the test first and proves it fails; a separate reviewer that never saw the code being written checks every change, and runs the browser tests itself |
+| The codebase quietly rots                     | `/architecture-review` every few milestones, and a glossary that keeps names consistent                                                                              |
+| The same mistakes keep coming back            | `/retro` turns each problem into a fix to the rules, skills or tests; `/template-sync` brings those fixes to every app                                               |
+| It does something destructive                 | Permissions, plus a hook that reads the _whole_ command (`git -C . push -f` and `bash -c "…"` don't slip through), plus pre-commit checks it can't skip              |
 
-Use it only when a feature clearly splits into independent parts, like a landing page vs. a settings screen. If the parts would touch the same schema, routes or layout, use `/build` instead.
-
-1. `/parallel-plan <feature>`: checks that it splits, does the shared groundwork first, then writes task files with owned paths.
-2. In a separate terminal for each task: `claude --worktree <slug>`, then `/implement-task docs/tasks/<NN>-<slug>.md`.
-3. Back on main: `/review-integrate` independently reviews every branch, merges them one at a time with checks after each, then runs a browser test across the combined flow. Add `merge` to skip the approval prompt, or pre-approve local merges in docs/guardrails.md.
-
-Each task file has an Environment section with its own port and test database. Two or three agents at once is plenty to supervise.
-
-## What's inside
-
-- `CLAUDE.md`: commands, workflow and rules, loaded every session
-- `.claude/settings.json`: permissions (see docs/guardrails.md)
-- `.claude/agents/reviewer.md`: read-only reviewer subagent used by /build and parallel mode
-- `.claude/rules/`: path-scoped rules for frontend, backend and tests (bootstrap fixes the globs)
-- `.claude/skills/`: the commands above
-- `docs/`: requirements, architecture (preferred default stack, **Gotchas**, **Assumptions**, decisions), progress, guardrails (including the merge policy), task template
-
-## How testing works in a bootstrapped app
-
-- `npm run check`: lint, typecheck and unit tests, with zero warnings.
-- `npm run e2e`: Playwright in a real browser. It starts the app itself on its own port with a fresh database each run, so there are no leftover servers or stale data.
-- `npm run db:seed`: realistic sample data, created through the app's own migrations.
-- CI runs all of it on every pull request. Bootstrap proves a fresh clone passes before handing over.
-
-## What changed in v3
-
-See CHANGELOG.md: built-in browser testing, Gotchas and Assumptions, a standard review brief, and parallel-mode fixes, all from a real end-to-end run.
-
-## Setup
-
-Optional but recommended: fill in **Preferred default stack** in docs/architecture.md, so every new app starts from the same setup.
-
-To publish as a GitHub template (with the GitHub CLI installed and logged in):
+## Quickstart
 
 ```sh
-git init -b main
-git add .
-git commit -m "Initialize AI development template"
-gh repo create ai-dev-template --private --source=. --remote=origin --push
-gh repo edit --template
+# 1. Click "Use this template" on GitHub, then:
+git clone git@github.com:YOU/my-app.git && cd my-app
+claude
+
+# 2. Inside Claude Code:
+/bootstrap-project a reading list where I add books and mark them read
 ```
 
-For a new app, use GitHub's "Use this template" button, clone it, then run `claude` and `/bootstrap-project`.
+Bootstrap asks a few questions, proposes a stack and a plan for your approval, then sets up the app. That includes unit and real-browser tests, seed data, CI and a pre-commit check. Finally it clones the repo fresh and proves every command passes. Then:
+
+```
+/build docs/specs/01-my-app-v1.md milestone 1
+```
+
+The full manual is **[docs/GUIDE.md](docs/GUIDE.md)**: one-time setup, every command, deployment and troubleshooting.
+
+## Commands
+
+|              | Command                                                  | What it does                                                                                                                                           |
+| ------------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Plan**     | `/interview <idea>`                                      | Questions you round by round, with a recommended answer each time, until every decision is made. Writes a spec with tracer-bullet milestones. No code. |
+|              | `/bootstrap-project <idea>`                              | A short interview, then a scaffolded app with tests, seed data, CI and guardrails, checked from a fresh clone                                          |
+| **Build**    | `/build <feature or spec milestone>`                     | Builds test-first in thin end-to-end slices, updates the docs, gets an independent review, commits                                                     |
+|              | `/debug <symptom>`                                       | Reproduce, find the root cause with evidence, a test that fails first, fix, record the Gotcha                                                          |
+|              | `/polish [area]`                                         | Screenshots of every state on mobile and desktop, light and dark; fixes accessibility and perceived speed                                              |
+|              | `/explain-code <target>`                                 | How something works, and what to check if someone else had written it                                                                                  |
+|              | `/handoff`                                               | Saves the verified state and the next step, so the next session starts instantly                                                                       |
+| **Parallel** | `/parallel-plan`, `/implement-task`, `/review-integrate` | Splits a big feature into 2–3 agents in separate worktrees, then reviews every branch independently and merges them                                    |
+| **Improve**  | `/retro`                                                 | Turns what went wrong into fixes to the environment, and marks the ones every future app needs                                                         |
+|              | `/architecture-review`                                   | The 3–5 structural changes most worth making, ranked by payoff                                                                                         |
+|              | `/template-sync`                                         | Pulls newer template versions into an existing app, keeping your customisations                                                                        |
+| **Ship**     | `/deploy [host]`                                         | Production fixes, a wizard for the account steps only you can do (secrets never pass through the chat), push with approval, live smoke tests           |
+
+## How it stays trustworthy
+
+- **Checked on real projects.** Every rule here traces back to a real problem found while building an app (see the [CHANGELOG](CHANGELOG.md)). The [Shelf example app](https://github.com/YOUR-USERNAME/shelf) shows the whole loop in its git history: bootstrap, builds written test-first, reviewer findings and their fixes, a retro.
+- **The template tests itself.** CI checks every skill's frontmatter, every slash command and file reference, the manifest and the version, plus 48 tests for the git-guard hook and the sync script.
+- **A weekly run against the latest Next.js.** It applies `docs/reference/` to a fresh `create-next-app` and runs everything: checks, build, browser tests twice, live mode and the pre-commit hook. When a framework release breaks something, the badge goes red before your next app does.
+
+## Scope, honestly
+
+- **Tested reference files:** Next.js + TypeScript + SQLite + Vitest + Playwright, deployed on Vercel. Other stacks get the same rules and skills, and bootstrap translates the reference files, but those translations aren't tested here.
+- **Built for one developer** working with Claude Code. Parallel mode tops out at about 2–3 agents, which is what one person can review.
+- **`/interview` hasn't yet been through a long live session.** Feedback welcome.
+
+## Keeping apps up to date
+
+Apps record the template version they came from (`Template: <url> vX.Y.Z` in CLAUDE.md). Run `/template-sync` in an app to upgrade it:
+
+- files you never touched update automatically
+- files you changed get a merge draft to resolve
+- files that are partly yours (CLAUDE.md, settings, rules) get the upstream change folded in, never pasted over
+
+[`template.json`](template.json) defines which file is which.
+
+## Contributing
+
+Issues and PRs are welcome, especially ones that come from a real retro. See [CONTRIBUTING.md](CONTRIBUTING.md); every change is checked on a real project. Security issues with the guardrails: [SECURITY.md](SECURITY.md). Release process: [MAINTAINING.md](MAINTAINING.md).
+
+## Credits
+
+The planning and feedback ideas draw on **[Matt Pocock's skills](https://github.com/mattpocock/skills)** (MIT): grilling before building, tracer-bullet tickets, test-first slices, retros and architecture reviews. They also draw on **Thariq Shihipar's** interview-then-spec workflow for Claude Code. Everything here was written from scratch for this workflow, and changed by what broke in real use.
+
+## License
+
+[MIT](LICENSE)

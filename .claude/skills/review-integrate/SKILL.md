@@ -1,7 +1,7 @@
 ---
 name: review-integrate
 description: Parallel mode, step 3 — independently review finished task branches and merge them into main one at a time, with full checks and an end-to-end browser run.
-argument-hint: [merge] [task files or branch names — defaults to all tasks with a filled Handoff]
+argument-hint: "[merge] [task files or branch names — defaults to all tasks with a filled Handoff]"
 disable-model-invocation: true
 ---
 

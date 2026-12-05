@@ -27,7 +27,8 @@ Idea: $ARGUMENTS
      - Run `npm run format` once.
    - **Seed data:** `npm run db:seed` fills a database with realistic sample data **using the app's own migrations** (a script that imports the db module), so it works on a brand-new database.
 6. **Wire up the workflow:**
-   - Record the template version at the top of CLAUDE.md (`Template: ai-dev-template v<version from CHANGELOG.md>`), so `/retro` can tell which fixes this project already has.
+   - Record where the app came from at the top of CLAUDE.md: `Template: <template repo URL> v<contents of VERSION>`. Ask for the URL if the git remote doesn't show it. `/template-sync` and `/retro` use this line.
+   - **Remove the template's own files**, listed under `templateOnly` in `template.json` (its README, contributor docs, template CI, template tests and checks, and `template.json` itself). Write a short README for the app instead: what it is, how to run it (the Commands), and "Built with <template URL>".
    - Fill in the Commands section of CLAUDE.md with exact commands (including `e2e`, `db:seed`, and a single `check` that runs lint, typecheck and unit tests).
    - Add those commands to `allow` in .claude/settings.json (e.g. `"Bash(npm run e2e:*)"`, `"Bash(npm run db:seed:*)"`, `"Bash(npx playwright:*)"`).
    - Update the `paths:` globs in .claude/rules/ to match the real folder layout.

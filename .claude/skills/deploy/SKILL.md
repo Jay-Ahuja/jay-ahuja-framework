@@ -1,7 +1,7 @@
 ---
 name: deploy
 description: Take the app from local to a live URL — fix every Assumption that breaks in production, generate a step-by-step wizard for the account steps only the user can do, push with approval, and verify the live site with browser tests.
-argument-hint: [host — defaults to the stack's usual host, e.g. Vercel for Next.js]
+argument-hint: "[host — defaults to the stack's usual host, e.g. Vercel for Next.js]"
 disable-model-invocation: true
 ---
 

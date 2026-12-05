@@ -1,0 +1,22 @@
+# Weekly: does the reference harness still work on a fresh app with the LATEST Next.js?
+# A red run here means a framework change broke the template, so fix it before it breaks a new app.
+name: Harness smoke (latest Next.js)
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays 09:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "docs/reference/**"
+      - "tests/template/**"
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bash tests/template/harness-smoke.sh

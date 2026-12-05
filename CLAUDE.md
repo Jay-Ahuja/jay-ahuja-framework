@@ -1,5 +1,7 @@
 # Project instructions
 
+<!-- Template: <template repo URL> vX.Y.Z  (written by /bootstrap-project; used by /template-sync) -->
+
 ## Commands
 
 <!-- Filled in by /bootstrap-project. Keep every command exact and runnable from a fresh clone. -->
@@ -22,6 +24,7 @@
 - Default loop: `/build <feature>` or `/build docs/specs/<file>.md milestone <n>`, with one agent, small steps and a local commit after each working step.
 - Bugs: `/debug <symptom>`. Before showing anyone: `/polish`. Ending a session: `/handoff`. Learning: `/explain-code <path or topic>`.
 - Keeping it healthy: `/retro` after a session or milestone (fixes the environment, not just the code); `/architecture-review` every few milestones.
+- Template updates: `/template-sync` pulls later template improvements into this app, keeping your customisations.
 - Going live: `/deploy` (fixes production Assumptions, generates a wizard for the account steps, pushes with approval, runs live smoke tests).
 - Parallel mode, only when a feature splits into independent parts: `/parallel-plan`, then `/implement-task` in separate worktrees, then `/review-integrate`.
 
