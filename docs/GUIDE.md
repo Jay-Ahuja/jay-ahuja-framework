@@ -30,7 +30,7 @@ The template is a GitHub repository of instructions, not code. Every new app sta
 
 The lifecycle: **set up once → `/bootstrap-project` (with a quick interview) → `/interview` before big features → loop on `/build`** (`/debug` when something breaks, `/handoff` at the end of each session) **→ `/polish` → deploy.**
 
-![The project lifecycle: all 14 commands and how they connect](images/lifecycle.png)
+![The project lifecycle: all 15 commands and how they connect](images/lifecycle.png)
 
 ## One-time setup
 
@@ -232,7 +232,7 @@ It writes a ranked report with 3–5 opportunities (the problem with evidence, t
 
 Apps built months ago don't get template improvements on their own. Run `/template-sync` in the app. It reads the `Template: <url> vX.Y.Z` line in CLAUDE.md, explains what changed (from the CHANGELOG) and shows the plan before touching anything:
 
-- **files you never changed** (skills, the guide, hooks) update automatically
+- **files you never changed** (skills, the guide, hooks) update automatically. Differences that are only formatting don't count as your edits.
 - **files you changed and the template also changed** get a 3-way merge draft. Claude resolves it with you, keeping your edit and the template's fix.
 - **files that are partly yours** (CLAUDE.md, settings.json, rules, guardrails) get the template's change _folded into_ your version. Your commands, permissions and path globs stay.
 
