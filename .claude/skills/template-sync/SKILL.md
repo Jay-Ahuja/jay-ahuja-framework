@@ -16,7 +16,7 @@ This app was created from the template at some version. "Use this template" copi
   - If they don't know, offer the oldest tag whose files look closest to the app's `.claude/skills/`.
 - Clone the template at full depth into a temp folder: `git clone <url> "$TMPDIR/template"`.
 - The target version is the argument, or the newest `v*` tag.
-- Read the template's CHANGELOG entries between the two versions. They explain **why** each change exists.
+- Read the CHANGELOG entries between the two versions (in the template clone; apps don't carry it). They explain **why** each change exists.
 
 ## 2. Dry run
 

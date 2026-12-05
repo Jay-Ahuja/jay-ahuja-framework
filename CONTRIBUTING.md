@@ -34,4 +34,4 @@ Thanks for helping improve the template. One rule matters more than the others: 
 
 ## Where things live
 
-`template.json` is the map. **templateOnly** files never reach apps. **managed** files are kept in sync by `/template-sync`. **merged** files are partly the app's, so changes to them reach apps as diffs to fold in, never as overwrites. A new file belongs in one of these lists, or it belongs to apps.
+`template.json` is the map. **templateOnly** files never reach apps. **managed** files are kept in sync by `/template-sync`. **merged** files are partly the app's, so changes to them reach apps as diffs to fold in, never as overwrites. A new file belongs in one of these lists, or it belongs to apps. (The template's own LICENSE and CHANGELOG are template-only, so they don't become each app's. Apps carry `.claude/LICENSE` for the template files they contain.)

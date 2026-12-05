@@ -76,6 +76,7 @@ function setup() {
     ".claude/skills/c/SKILL.md": lines("c v1 + my tweak"), // local-only change, template unchanged
     ".claude/skills/g/SKILL.md": lines("g MINE"), // overlapping edit
     ".claude/skills/mine/SKILL.md": lines("my own skill"), // app-only skill
+    "docs/GUIDE.md": lines("guide   v1", ""), // reformatted by the app's formatter: not a real edit
   });
   return { tpl, app };
 }

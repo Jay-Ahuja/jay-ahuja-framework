@@ -12,7 +12,9 @@
     ".github/ISSUE_TEMPLATE/",
     ".github/pull_request_template.md",
     "tests/template/",
-    "scripts/template/"
+    "scripts/template/",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "removedAtBootstrap": ["docs/reference/e2e-nextjs-sqlite/"],
   "managed": [
@@ -27,8 +29,7 @@
     "docs/reference/deploy-wizard.sh",
     "docs/reference/pre-commit/",
     "scripts/template-sync.mjs",
-    "CHANGELOG.md",
-    "LICENSE"
+    ".claude/LICENSE"
   ],
   "merged": [
     "CLAUDE.md",

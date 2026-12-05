@@ -24,7 +24,7 @@ const flag = (name) => args.includes(`--${name}`);
 
 const APP = path.resolve(opt("app") ?? ".");
 const OUT = path.join(APP, ".template-sync");
-const git = (cwd, ...a) => execFileSync("git", a, { cwd, maxBuffer: 64 * 1024 * 1024 });
+const git = (cwd, ...a) => execFileSync("git", a, { cwd, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 const fail = (msg) => {
   console.error(`template-sync: ${msg}`);
   process.exit(2);
@@ -91,6 +91,11 @@ const readOurs = (f) => {
   return fs.existsSync(p) ? fs.readFileSync(p) : null;
 };
 const same = (a, b) => (a === null && b === null) || (a !== null && b !== null && Buffer.compare(a, b) === 0);
+// Formatters (Prettier in apps) re-pad tables, re-wrap and re-space text. That isn't an edit, so text files are
+// also compared with whitespace and table padding ignored.
+const TEXT = /\.(md|json|ya?ml|m?js|ts|tsx|sh|txt)$|(^|\/)\.[a-z]+ignore$|(^|\/)pre-commit$/;
+const norm = (buf) => buf.toString("utf8").replace(/\s+/g, " ").replace(/ ?\| ?/g, "|").replace(/-{3,}/g, "---").trim();
+const sameContent = (f, a, b) => same(a, b) || (a !== null && b !== null && TEXT.test(f) && norm(a) === norm(b));
 
 // --- classify managed files ---
 const report = { from, to, template: opt("template"), safe: [], conflicts: [], merged: [], skipped: [] };
@@ -100,10 +105,11 @@ for (const f of [...files].sort()) {
   const ours = readOurs(f);
   const entry = { file: f };
   if (same(base, theirs)) continue; // template didn't change it
-  if (same(ours, theirs)) {
+  if (sameContent(f, ours, theirs)) {
     report.skipped.push({ ...entry, why: "already up to date" });
-  } else if (same(ours, base)) {
-    report.safe.push({ ...entry, action: theirs === null ? "delete" : base === null ? "add" : "update" });
+  } else if (sameContent(f, ours, base)) {
+    const formattingOnly = !same(ours, base);
+    report.safe.push({ ...entry, action: theirs === null ? "delete" : base === null ? "add" : "update", ...(formattingOnly && { formattingOnly }) });
   } else if (ours === null && base !== null) {
     report.conflicts.push({ ...entry, why: "you deleted it; the template changed it" });
   } else if (ours !== null && base === null && theirs !== null) {
@@ -190,7 +196,7 @@ if (flag("json")) {
   const line = (s) => console.log(s);
   line(`Template sync ${from} → ${to}${flag("apply") ? " (applied safe changes)" : " (dry run)"}`);
   line(`  safe to apply (you never changed these): ${report.safe.length}`);
-  for (const s of report.safe) line(`    ${s.action.padEnd(6)} ${s.file}`);
+  for (const s of report.safe) line(`    ${s.action.padEnd(6)} ${s.file}${s.formattingOnly ? "  (your copy differed only in formatting)" : ""}`);
   line(`  need a decision (you changed them too): ${report.conflicts.length}`);
   for (const c of report.conflicts)
     line(
