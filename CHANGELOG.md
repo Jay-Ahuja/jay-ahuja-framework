@@ -10,6 +10,25 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-05
+
+From a retro on an app built from this template, after two milestones: every finding was something any next app would hit.
+
+### Added
+
+- **Failure paths are part of the slice** (`.claude/rules/testing.md`). `/build` says to start with the happy path, but nothing made the failure branches a condition of finishing. A method shipped with every `catch` untested and held three bugs, two of which showed the user a wrong state; a reviewer found them because no test could. The rule now says a method with a `catch`, a guard clause or an error return isn't finished until each branch has a test, written before the slice is committed.
+- **A negative assertion against a fake proves only what the fake can do** (`.claude/rules/testing.md`). The same finding came back in two consecutive builds: `not.toContain("secret")` where no secret was ever passed in, and `not.toContain("transition")` against a fake with no transition method. "Prove it can fail by breaking the key line" can't catch these — there is no line to break. The rule now says to assert "we never do X" against something that could really do X: the real interface, or the source itself.
+- **Assert that every programmatic edit applied** (Engineering rules in CLAUDE.md). Twice, a string replacement matched nothing and vanished without an error, because the formatter had rewrapped the text being matched; one of them surfaced only as a typecheck failure much later.
+
+### Fixed
+
+- **`/build` pointed the reviewer at a directory Playwright deletes.** The screenshot step said to save to `test-results/`, which is Playwright's default `outputDir` — emptied at the start of every run. A reviewer opened it and found nothing, and a handoff citing those paths pointed at nothing. The step now names `test-results/screenshots/`, and the reference Playwright config sets `outputDir: "test-results/pw-output"` so the run clears only its own output. `/polish`'s `test-results/polish/` screenshots survive a run for the same reason.
+- **Test counts in docs came from memory.** `docs/progress.md` recorded the wrong e2e count in two milestones running (13 for 15, then 27 for 29), caught both times by a reviewer. `/build`'s doc step now says to take any count from the runner (`npm run e2e -- --list`), not from a remembered run.
+
+### Changed
+
+- **`/build` asked for screenshots "at 375px and desktop",** which assumes a web app; on a fixed-size desktop app it contradicted the app's own generated `frontend.md` ("no responsive or mobile work needed"). It now says "at the app's real viewport(s)". `/polish` still names 375px and desktop, where the breakpoints are the point.
+
 ## [3.4.1] - 2026-12-05
 
 ### Fixed

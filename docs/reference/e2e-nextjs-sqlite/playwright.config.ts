@@ -12,6 +12,9 @@ const LIVE_URL = process.env.E2E_BASE_URL;
 
 export default defineConfig({
   testDir: "e2e",
+  // Playwright empties outputDir at the start of every run. Keeping it off
+  // test-results/ means the screenshots a reviewer is pointed at still exist.
+  outputDir: "test-results/pw-output",
   // Against a deployed site, ONLY @live tests may run, even if someone forgets --grep.
   grep: LIVE_URL ? /@live/ : undefined,
   globalTeardown: "./e2e/teardown.ts",
