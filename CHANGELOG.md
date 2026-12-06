@@ -29,7 +29,6 @@ From a second retro on the same app, after a milestone and its first real end-to
 
 - **`VERSION` said 3.5.0 while the release was tagged `v3.4.2`.** The previous release's PR chose the number from the semver rules in this file's preamble rather than from the tag, so `main` claimed a version that no tag matched, and `template-sync` (which resolves `--to` from the newest `v*` tag) reported "3.4.1 → 3.4.2" against files calling themselves 3.5.0. `VERSION` and the heading now follow the tag. **The version number is the maintainer's to choose**; see MAINTAINING.md.
 
-
 ## [3.4.2] - 2026-12-05
 
 From a retro on an app built from this template, after two milestones: every finding was something any next app would hit.
