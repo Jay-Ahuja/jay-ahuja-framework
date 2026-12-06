@@ -17,13 +17,14 @@ your apps ── /retro ──▶ docs/retro-for-template.md ──▶ template 
 
 ## Releasing
 
-1. Decide the version from the `[Unreleased]` entries:
+1. **The maintainer names the version** — a contributor, human or agent, leaves `VERSION` and the `[Unreleased]` heading alone. These rules guide that choice; they do not make it. Getting this wrong once left `VERSION` claiming 3.5.0 while the release was tagged v3.4.2, and `template-sync` resolves `--to` from the newest tag, so apps saw a version that did not exist.
+2. Decide the version from the `[Unreleased]` entries:
    - **patch:** wording and doc fixes
    - **minor:** new skills or rules
    - **major:** an existing app must change something by hand, such as a renamed command, a moved file, or a new required setting
-2. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `## [Unreleased]` above it, and set `VERSION` to `X.Y.Z`.
-3. Run the checks (`node scripts/template/check.mjs` and the tests; they confirm VERSION matches the CHANGELOG), then commit with the message `release: vX.Y.Z`.
-4. Tag and publish:
+3. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `## [Unreleased]` above it, and set `VERSION` to `X.Y.Z`.
+4. Run the checks (`node scripts/template/check.mjs` and the tests; they confirm VERSION matches the CHANGELOG), then commit with the message `release: vX.Y.Z`.
+5. Tag and publish:
    ```sh
    git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin main --follow-tags
