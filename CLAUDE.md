@@ -21,6 +21,7 @@
 ## Workflow
 
 - Plan first: `/interview <idea or feature>` grills the user until every decision is made, then writes `docs/specs/NN-<slug>.md` with milestones. Use it for new apps, big features and anything with open product decisions.
+- Claude can't start user-only skills (`/build`, `/interview`, `/deploy`, …) itself. When asked to "continue", read the Next step in docs/progress.md and reply with the exact command to type.
 - Default loop: `/build <feature>` or `/build docs/specs/<file>.md milestone <n>`, with one agent, small steps and a local commit after each working step.
 - Bugs: `/debug <symptom>`. Before showing anyone: `/polish`. Ending a session: `/handoff`. Learning: `/explain-code <path or topic>`.
 - Keeping it healthy: `/retro` after a session or milestone (fixes the environment, not just the code); `/architecture-review` every few milestones.

@@ -23,9 +23,11 @@ your apps ── /retro ──▶ docs/retro-for-template.md ──▶ template 
    - **major:** an existing app must change something by hand, such as a renamed command, a moved file, or a new required setting
 2. Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `## [Unreleased]` above it, and set `VERSION` to `X.Y.Z`.
 3. Run the checks (`node scripts/template/check.mjs` and the tests; they confirm VERSION matches the CHANGELOG), then commit with the message `release: vX.Y.Z`.
-4. Tag and publish:
+4. Tag and publish. **The tag must match `VERSION` in the commit it points at:** `/template-sync --to vX.Y.Z` looks the version up by tag, so a mismatch makes it fail with "tag not found".
    ```sh
-   git tag -a vX.Y.Z -m "vX.Y.Z"
+   # tags only if VERSION really is X.Y.Z
+   test "$(cat VERSION)" = "X.Y.Z" && git tag -a vX.Y.Z -m "vX.Y.Z"
+   git show vX.Y.Z:VERSION   # must print X.Y.Z before you push
    git push origin main --follow-tags
    # release notes = this version's CHANGELOG section
    awk '/^## \[X.Y.Z\]/{p=1;next} /^## \[/{p=0} p' CHANGELOG.md > /tmp/notes.md
