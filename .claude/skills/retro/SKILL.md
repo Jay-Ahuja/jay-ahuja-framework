@@ -55,3 +55,5 @@ Keep it to the fixes that matter: 3–8 is typical. "No changes needed" is a val
 ## 4. Apply
 
 Show the list, then **ask** which fixes to apply. Apply the chosen _project_ fixes and commit them: `chore(retro): <summary>`. For _template_ fixes, write them to `docs/retro-for-template.md` (append, dated) so they can be copied into the template repository. A fix marked **both** gets both: applied here, and written down for the template. Don't edit the template from here.
+
+**Record the run** in the **Maintenance** section of docs/progress.md, even when nothing changed: replace this skill's line with the date, the short commit hash, and the milestone it followed. If the section is missing, add it before **Last checked**. That line is how later sessions know when it last ran; they don't remember. Commit it with the retro's fixes.
