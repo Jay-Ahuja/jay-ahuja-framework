@@ -10,6 +10,10 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Nothing recorded when `/retro` and `/architecture-review` last ran,** so suggestions to run them came from a guess. In an app built from this template, `/build` wrote "six milestones have passed since the last one" into progress.md when both had run three milestones earlier: the review's report sits in `docs/reviews/`, the retro leaves only a commit, and neither is read before suggesting them again. `docs/progress.md` now has a **Maintenance** section with one line per skill (date, short commit, milestone). Both skills rewrite their own line on every run, even when nothing changed, and add the section if an older app's progress.md lacks it. `/build` and `/handoff` read it (or `git log --grep` without it) before suggesting either, and `/handoff` copies it over unchanged.
+
 ## [3.5.0] - 2026-12-05
 
 From a retro on an app built from this template, after two milestones: every finding was something any next app would hit.

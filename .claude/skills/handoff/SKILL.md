@@ -12,6 +12,7 @@ disable-model-invocation: true
    - **Blockers / known bugs**, and decisions waiting on the user
    - **Next step:** one concrete action, ideally a ready-to-paste `/build ...`. **If any Assumption in docs/architecture.md breaks in the next step** (e.g. deploying, adding users), name it here.
    - **Last checked:** date, commit hash, check and e2e results
+   - **Maintenance:** copy it over unchanged. Only /retro and /architecture-review write it. Suggest `/retro` or `/architecture-review` only from its dates and milestones (or `git log --grep`, if the section is missing), never from memory.
 4. Update docs/architecture.md only if the structure, a decision, a Gotcha or an Assumption changed.
 
-Keep it under ~40 lines. Put a blank line before every list and start numbered lists at `1.`, or the formatter merges them into one line. No secrets, no copy of git history.
+Keep it under ~45 lines. Put a blank line before every list and start numbered lists at `1.`, or the formatter merges them into one line. No secrets, no copy of git history.

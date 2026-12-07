@@ -203,7 +203,7 @@ Run `/handoff` whenever you stop: end of the day, before switching projects, or 
 
 1. checks for uncommitted work and leftover worktrees
 2. runs every check and the browser tests, so what it records is verified rather than assumed
-3. rewrites `docs/progress.md` with what works, what's half-done, known bugs and decisions waiting on you
+3. rewrites `docs/progress.md` with what works, what's half-done, known bugs and decisions waiting on you, keeping its **Maintenance** section (when `/retro` and `/architecture-review` last ran) as it was
 4. writes the next step as a ready-to-paste `/build ...`
 
 If the next step crosses one of the project's **Assumptions** (for example, deploying when "today" comes from the server's clock), the handoff warns you there.
@@ -228,6 +228,8 @@ It traces each problem to a cause in the _environment_ (a missing rule, a vague 
 - the files that change most often
 
 It writes a ranked report with 3–5 opportunities (the problem with evidence, the proposed shape, payoff, cost and risk), and asks which one you want. The one you pick becomes a normal `/build refactor: ...`, or an `/interview` if it changes behaviour. It writes no code itself.
+
+Both record each run (date, commit and milestone) in the **Maintenance** section of `docs/progress.md`, even when they change nothing. `/build` and `/handoff` read that section before suggesting either one again, so the suggestion comes from a record rather than a guess.
 
 ### Keeping older apps up to date: /template-sync
 
