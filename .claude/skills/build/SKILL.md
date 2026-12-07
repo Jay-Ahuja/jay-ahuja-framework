@@ -27,7 +27,7 @@ Build: $ARGUMENTS
    - If UI or routes changed:
      - add or extend a test in `e2e/` (seed through the db fixture when the feature needs history)
      - run `npm run e2e -- --repeat-each=2`
-     - save screenshots of the changed screen at the app's real viewport(s) to `test-results/screenshots/`, for the reviewer. Keep them out of Playwright's `outputDir`, which it empties at the start of every run.
+     - save screenshots of the changed screen for the reviewer with `npm run screens -- <path> <name>` (add `--seed` for sample data). It starts the app on a temp database, shoots the app's real viewport(s) into `test-results/screenshots/` (outside Playwright's `outputDir`, which it empties at the start of every run) and stops the server. Don't write a throwaway spec or start a server by hand for this.
    - If a test fails, prove whether the app or the test is wrong before changing either.
 5. **Update docs before review**, in the last commit:
    - progress.md: what now works, and **rewrite Next step**: remove what you just finished, then write "Type: `<exact command>`" on its own line (e.g. the next milestone's `/build …`), followed by what it covers. (Lists start at `1.` after a blank line, or the formatter merges them into one line.)

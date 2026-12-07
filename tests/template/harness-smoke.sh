@@ -27,6 +27,7 @@ cp "$REF/playwright.config.ts" "$REF/tsconfig.build.json" "$REF/vitest.config.mt
 cp "$REF/fixtures.ts" "$REF/teardown.ts" "$REF/smoke.spec.ts" e2e/
 cp "$REF/seed.ts" lib/seed.ts
 cp "$REF/seed-script.mts" scripts/seed.mts
+cp "$REF/screens.mjs" scripts/screens.mjs
 cp "$PRE/pre-commit" .githooks/ && chmod +x .githooks/pre-commit
 cp "$PRE/.prettierrc.json" "$PRE/.prettierignore" .
 node - <<'JS'
@@ -40,6 +41,7 @@ Object.assign(pkg.scripts, {
   test: "vitest run --passWithNoTests",
   e2e: "playwright test",
   "db:seed": "node scripts/seed.mts",
+  screens: "node scripts/screens.mjs",
   prepare: "git config core.hooksPath .githooks || true",
   format: "prettier --write .",
   "format:check": "prettier --check .",
@@ -68,6 +70,11 @@ npm run --silent build
 
 step "e2e twice in a row (order independence)"
 npx playwright test --repeat-each=2
+
+step "screens: seeded screenshots at every viewport, no server or database left behind"
+npm run --silent screens -- / home --seed
+for w in 375 1280; do test -s "test-results/screenshots/home-$w.png" || { echo "screens did not save home-$w.png"; exit 1; }; done
+if ls "${TMPDIR:-/tmp}"/screens-*.db >/dev/null 2>&1; then echo "screens left a temp database behind"; exit 1; fi
 
 step "live mode: only @live tests may run, and they never touch a database"
 PORT=4777
