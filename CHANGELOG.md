@@ -10,6 +10,20 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+From two milestone retros on an app built from this template.
+
+### Added
+
+- **`npm run screens` (reference `scripts/screens.mjs`), and `/build` step 4 uses it.** To save screenshots for the reviewer, `/build` wrote a throwaway spec into `e2e/`, ran it and deleted it; to look at a page with other data it hand-started the server on another port with a temp database, and had to put a script in the project root before it could import Playwright. It happened in two milestones running. `npm run screens -- <path> <name> [--seed]` builds if the source changed, starts the app on a free port against a temp database (seeded with `--seed`), saves full-page screenshots at the app's viewports to `test-results/screenshots/<name>-<width>.png`, then stops the server and deletes the database. Bootstrap installs it with the rest of the reference harness, and the weekly harness smoke test runs it.
+- **When the right result looks like nothing happened, change the starting state first** (`.claude/rules/testing.md`). A browser test for "Retry on an item that still fails keeps it failed" passed whether or not Retry did anything: the error shown was the same before and after. The red step couldn't expose it (the button didn't exist yet); the reviewer did. The rule now says to make the starting state differ from the expected end state (a different error, a marker value) whenever the expected result is "unchanged", "still failed" or "skipped".
+- **Test reused code with the state only the new caller brings** (`.claude/rules/testing.md`, under "Failure paths are part of the slice"). Extracting a shared step for a second caller turned "update only if it changed" into "always update". Harmless for the first caller, which never had an existing value; on the second it could overwrite a good one. Tests covered the new caller's happy path only, and the reviewer caught it.
+- **Create test records with helpers in the seed module** (`.claude/rules/testing.md`; the reference `seed.ts` now exports `addBook`). A browser test inserted a record by hand with a made-up file path. When the page started showing that file, the request 404'd, the console-error fixture failed the test, and it cost an e2e cycle; the same inline `INSERT` had been copied into two unit tests. With one helper per main entity, a new required field changes one function.
+
+### Changed
+
+- **The Next step names the exact command to type** (`/handoff`, `/build` step 5, and a new first Workflow bullet in CLAUDE.md). After `/clear` the user typed "continue"; `docs/progress.md` said to run `/build …`, but `/build` is user-only (`disable-model-invocation`), so Claude couldn't start it and the user had to work out the command themselves. The Next step is now written as "Type: `<exact command>`" on its own line, and CLAUDE.md tells Claude to answer "continue" with that command.
+- **The release steps check that the tag matches `VERSION`** (MAINTAINING.md). Release 3.5.0 was tagged `v3.4.2`: that commit's `VERSION` says 3.5.0 but there was no `v3.5.0` tag, so `/template-sync --to v3.5.0` failed with "tag not found".
+
 ## [3.5.0] - 2026-12-05
 
 From a retro on an app built from this template, after two milestones: every finding was something any next app would hit.
