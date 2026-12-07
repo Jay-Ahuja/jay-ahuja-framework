@@ -10,11 +10,26 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
+## [3.4.3] - 2026-12-05
+
+From a second retro on the same app, after a milestone and its first real end-to-end run against the live third-party services.
+
+### Added
+
+- **Two rules for edits that remove or half-apply.** The v3.4.2 rule covered a replacement that matches nothing. It did not cover a slice-replace from an index to end-of-file, which silently deleted five freshly written tests (caught only because the test count fell), nor a multi-file script that aborted midway: the files it had already written stayed written, so re-running it applied those edits twice and five duplicated lines reached a commit.
+- **A rule for flags on shared state.** Four flags were added to one long-lived object across three milestones, and every one produced a reviewer finding of the same shape: a timestamp never cleared, a long-running operation with no in-flight guard, a second concurrent caller sending a duplicate request. Two were blockers — one orphaned a resource on a third-party service, the other destroyed a record of live state. Each now has to say who sets it, who clears it, and what a concurrent caller does.
+- **A rule that a guard needs a test that fails without it.** A reviewer deleted an `|| this.attempting` clause and all 182 tests stayed green: the guard was dead code. The existing rule covered assertions that cannot fail; nothing covered the code.
+- **A rule that e2e must neither read real user state nor be disturbed by it.** One milestone produced both halves: a code path that would have read the developer's own application config during tests, and a test asserting a global hotkey registration that failed whenever the real app was running — with a bare "expected true, received false" and no hint why.
+
+### Changed
+
+- **`/build` step 1: an acceptance criterion resting on unobserved third-party behaviour is an assumption, not a fact.** An AC stated the app must make no "end broadcast" API call, resting on a provider flag ending the broadcast when ingestion stopped. Three milestones, and a test that scanned the source and failed if the call was ever added, were built on it. The first real run disproved it, and the user's broadcast stayed live. Such an AC now has to be mirrored into architecture.md's Assumptions and marked unverified until a real run.
+
 ### Fixed
 
-- **Nothing recorded when `/retro` and `/architecture-review` last ran,** so suggestions to run them came from a guess. In an app built from this template, `/build` wrote "six milestones have passed since the last one" into progress.md when both had run three milestones earlier: the review's report sits in `docs/reviews/`, the retro leaves only a commit, and neither is read before suggesting them again. `docs/progress.md` now has a **Maintenance** section with one line per skill (date, short commit, milestone). Both skills rewrite their own line on every run, even when nothing changed, and add the section if an older app's progress.md lacks it. `/build` and `/handoff` read it (or `git log --grep` without it) before suggesting either, and `/handoff` copies it over unchanged.
+- **`VERSION` said 3.5.0 while the release was tagged `v3.4.2`.** The previous release's PR chose the number from the semver rules in this file's preamble rather than from the tag, so `main` claimed a version that no tag matched, and `template-sync` (which resolves `--to` from the newest `v*` tag) reported "3.4.1 → 3.4.2" against files calling themselves 3.5.0. `VERSION` and the heading now follow the tag. **The version number is the maintainer's to choose**; see MAINTAINING.md.
 
-## [3.5.0] - 2026-12-05
+## [3.4.2] - 2026-12-05
 
 From a retro on an app built from this template, after two milestones: every finding was something any next app would hit.
 

@@ -10,6 +10,7 @@ Build: $ARGUMENTS
 1. **Orient.**
    - Record the base: `git rev-parse --short HEAD`.
    - Read docs/progress.md, the Gotchas and Assumptions in docs/architecture.md, and only the code this touches.
+   - **An acceptance criterion that rests on third-party behaviour nobody has observed is an assumption, not a fact.** Mirror it into architecture.md's Assumptions and say it is unverified until a real run. Writing it only as an AC makes it read as settled, and the code, the tests and later milestones all get built on it.
    - **If a spec covers this work** (the argument names one, or `docs/specs/` has an approved spec for it), read it. Its decisions, flows, edge cases and the milestone's acceptance criteria define the scope; don't re-ask what it already decided. If building shows the spec is wrong or incomplete, stop, propose the change, and record it in the spec's Decision log.
    - **With no spec:**
      - If the request is vague in a way that changes what you'd build, ask up to 3 short questions.
