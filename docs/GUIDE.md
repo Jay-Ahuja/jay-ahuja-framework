@@ -203,12 +203,12 @@ Run `/handoff` whenever you stop: end of the day, before switching projects, or 
 
 1. checks for uncommitted work and leftover worktrees
 2. runs every check and the browser tests, so what it records is verified rather than assumed
-3. rewrites `docs/progress.md` with what works, what's half-done, known bugs and decisions waiting on you, keeping its **Maintenance** section (when `/retro` and `/architecture-review` last ran) as it was
-4. writes the next step as a ready-to-paste `/build ...`
+3. rewrites `docs/progress.md` with what works, what's half-done, known bugs and decisions waiting on you
+4. writes the next step as the exact command to type, such as `/build ...`
 
 If the next step crosses one of the project's **Assumptions** (for example, deploying when "today" comes from the server's clock), the handoff warns you there.
 
-To resume, open a terminal in the project, run `claude`, and type `continue`. Claude reads progress.md first, so you never re-explain anything. You can also paste the suggested `/build ...` line directly.
+To resume, open a terminal in the project, run `claude`, and type `continue`. Claude reads progress.md first, so you never re-explain anything, and replies with the command to type next: it can't start `/build` and the other workflow commands itself. You can also paste the suggested `/build ...` line directly.
 
 ## Keeping it healthy: /retro and /architecture-review
 

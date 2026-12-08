@@ -112,6 +112,7 @@ const APP_PATHS = [
   /^docs\/retro-for-template\.md$/,
   /^docs\/images\/.*-\d{4}/,
   /^scripts\/deploy-wizard\.sh$/,
+  /^scripts\/screens\.mjs$/,
   /^e2e\//,
   /^\.githooks\//,
   /^test-results\//,

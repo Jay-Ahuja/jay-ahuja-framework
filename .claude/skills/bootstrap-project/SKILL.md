@@ -25,12 +25,13 @@ Idea: $ARGUMENTS
      - Add a `.githooks/pre-commit`, installed by the `prepare` script, that checks the formatting of staged files, then lint and types.
      - Add `docs/reference` to `.prettierignore`.
      - Run `npm run format` once.
-   - **Seed data:** `npm run db:seed` fills a database with realistic sample data **using the app's own migrations** (a script that imports the db module), so it works on a brand-new database.
+   - **Seed data:** `npm run db:seed` fills a database with realistic sample data **using the app's own migrations** (a script that imports the db module), so it works on a brand-new database. The seed module exports one helper per main entity (like `addBook`) for tests to create records with.
+   - **Screenshots:** `npm run screens -- <path> <name> [--seed]` (the reference `screens.mjs`, in `scripts/`), which `/build` uses to save screenshots for the reviewer.
 6. **Wire up the workflow:**
    - Record where the app came from at the top of CLAUDE.md: `Template: <template repo URL> v<contents of VERSION>`. Ask for the URL if the git remote doesn't show it. `/template-sync` and `/retro` use this line.
    - **Remove the template's own files**, listed under `templateOnly` in `template.json` (its README, contributor docs, template CI, template tests and checks, and `template.json` itself). Write a short README for the app instead: what it is, how to run it (the Commands), and "Built with <template URL>".
-   - Fill in the Commands section of CLAUDE.md with exact commands (including `e2e`, `db:seed`, and a single `check` that runs lint, typecheck and unit tests).
-   - Add those commands to `allow` in .claude/settings.json (e.g. `"Bash(npm run e2e:*)"`, `"Bash(npm run db:seed:*)"`, `"Bash(npx playwright:*)"`).
+   - Fill in the Commands section of CLAUDE.md with exact commands (including `e2e`, `db:seed`, `screens`, and a single `check` that runs lint, typecheck and unit tests).
+   - Add those commands to `allow` in .claude/settings.json (e.g. `"Bash(npm run e2e:*)"`, `"Bash(npm run db:seed:*)"`, `"Bash(npm run screens:*)"`, `"Bash(npx playwright:*)"`).
    - Update the `paths:` globs in .claude/rules/ to match the real folder layout.
    - CI on pull requests: install, lint, typecheck, unit tests, build, then e2e with browsers installed.
    - Fill in docs/requirements.md and docs/architecture.md (including Gotchas and Assumptions). Set docs/progress.md to "scaffolded" with the first milestone as next steps.
