@@ -9,7 +9,7 @@ Review: $ARGUMENTS
 
 AI-built code decays fast: every feature adds a little duplication and a few leaky helpers. This pass finds the **few changes that make the codebase easier to change next time**, not a list of every nitpick.
 
-**What this skill may write:** only the report (`docs/reviews/…`) and new lines in docs/architecture.md (Gotchas, Decisions). No source, test or config changes.
+**What this skill may write:** only the report (`docs/reviews/…`), new lines in docs/architecture.md (Gotchas, Decisions) and its own line in the Maintenance section of docs/progress.md. No source, test or config changes.
 
 ## 1. Scan (read-only)
 
@@ -47,3 +47,5 @@ Write the report to `docs/reviews/architecture-<YYYY-MM-DD>.md`, ranked, with an
 - One that changes product behaviour or the data model goes through `/interview` first.
 
 Don't change code in this skill. Add any lasting Decision or Gotcha it reveals to docs/architecture.md.
+
+**Record the run** in the **Maintenance** section of docs/progress.md, even when nothing changed: replace this skill's line with the date, the short commit hash, and the milestone it followed. If the section is missing, add it before **Last checked**. That line is how later sessions know when it last ran; they don't remember. Link the report. Commit it with the report.

@@ -17,7 +17,8 @@ your apps ── /retro ──▶ docs/retro-for-template.md ──▶ template 
 
 ## Releasing
 
-1. Decide the version from the `[Unreleased]` entries:
+1. **The maintainer names the version** — a contributor, human or agent, leaves `VERSION` and the `[Unreleased]` heading alone. These rules guide that choice; they do not make it. Getting this wrong once left `VERSION` claiming 3.5.0 while the release was tagged v3.4.2, and `template-sync` resolves `--to` from the newest tag, so apps saw a version that did not exist.
+2. Decide the version from the `[Unreleased]` entries:
    - **patch:** wording and doc fixes
    - **minor:** new skills or rules
    - **major:** an existing app must change something by hand, such as a renamed command, a moved file, or a new required setting

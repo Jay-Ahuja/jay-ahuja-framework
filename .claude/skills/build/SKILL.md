@@ -10,6 +10,7 @@ Build: $ARGUMENTS
 1. **Orient.**
    - Record the base: `git rev-parse --short HEAD`.
    - Read docs/progress.md, the Gotchas and Assumptions in docs/architecture.md, and only the code this touches.
+   - **An acceptance criterion that rests on third-party behaviour nobody has observed is an assumption, not a fact.** Mirror it into architecture.md's Assumptions and say it is unverified until a real run. Writing it only as an AC makes it read as settled, and the code, the tests and later milestones all get built on it.
    - **If a spec covers this work** (the argument names one, or `docs/specs/` has an approved spec for it), read it. Its decisions, flows, edge cases and the milestone's acceptance criteria define the scope; don't re-ask what it already decided. If building shows the spec is wrong or incomplete, stop, propose the change, and record it in the spec's Decision log.
    - **With no spec:**
      - If the request is vague in a way that changes what you'd build, ask up to 3 short questions.
@@ -30,7 +31,7 @@ Build: $ARGUMENTS
      - save screenshots of the changed screen for the reviewer with `npm run screens -- <path> <name>` (add `--seed` for sample data). It starts the app on a temp database, shoots the app's real viewport(s) into `test-results/screenshots/` (outside Playwright's `outputDir`, which it empties at the start of every run) and stops the server. Don't write a throwaway spec or start a server by hand for this.
    - If a test fails, prove whether the app or the test is wrong before changing either.
 5. **Update docs before review**, in the last commit:
-   - progress.md: what now works, and **rewrite Next step**: remove what you just finished, then write "Type: `<exact command>`" on its own line (e.g. the next milestone's `/build …`), followed by what it covers. (Lists start at `1.` after a blank line, or the formatter merges them into one line.)
+   - progress.md: what now works, and **rewrite Next step**: remove what you just finished and name the next milestone. Suggest `/retro` or `/architecture-review` only from the **Maintenance** section's dates and milestones (or `git log --grep`, if the section is missing), never from memory. Leave the Maintenance section as it is. (Lists start at `1.` after a blank line, or the formatter merges them into one line.)
    - any test count you write down comes from the runner (`npm run e2e -- --list`, or the run's own summary), never from a remembered number
    - the requirements checkboxes, and the spec's acceptance criteria
    - in architecture.md, any new Decision, **Gotcha** (anything that surprised you) or **Assumption** (true now, breaks later)

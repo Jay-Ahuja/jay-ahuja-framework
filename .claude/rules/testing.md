@@ -16,6 +16,10 @@ Test observable behavior, failure paths and regressions. Keep tests deterministi
 
 **A negative assertion against a fake proves only what the fake can do.** `expect(fake.calls).not.toContain("transition")` passes trivially when the fake has no transition method, and `not.toContain("secret")` passes when no secret was ever passed in. These cannot fail, so breaking a line will not expose them. For "we never do X", assert against something that could really do X: the real client interface, or the source itself.
 
+**A guard needs a test that fails without it.** The same reasoning as an assertion that cannot fail, applied to the code: delete the early return, the flag check or the bounds check and run the suite. If nothing goes red, it is either dead code or a missing test, and both are worth knowing before someone trusts it.
+
+**An e2e test must neither read real user state nor be disturbed by it.** Reading the developer's own config makes a suite that passes only on one machine; depending on a resource the real app holds (a global hotkey, a port, a lock) makes it fail for a reason the error never names. Inject the state, and when a genuinely global resource is unavailable, say so in the failure.
+
 **A test's name is a promise.** Every behaviour named in the title ("read, then unread") must actually be exercised and asserted. Failing first only proves the test fails _now_. If the whole feature is missing, every test is red, including ones that would still pass with half the feature broken. For each behaviour, ask: "what one-line bug would slip past this test?" If the answer is easy, add the step or assertion that catches it.
 
 **When the right result looks like nothing happened** ("still failed", "unchanged", "skipped"), make the starting state different from the expected end state first (a different error, a marker value). Otherwise an implementation that does nothing passes.

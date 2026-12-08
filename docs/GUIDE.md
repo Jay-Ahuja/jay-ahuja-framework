@@ -229,6 +229,8 @@ It traces each problem to a cause in the _environment_ (a missing rule, a vague 
 
 It writes a ranked report with 3–5 opportunities (the problem with evidence, the proposed shape, payoff, cost and risk), and asks which one you want. The one you pick becomes a normal `/build refactor: ...`, or an `/interview` if it changes behaviour. It writes no code itself.
 
+Both record each run (date, commit and milestone) in the **Maintenance** section of `docs/progress.md`, even when they change nothing. `/build` and `/handoff` read that section before suggesting either one again, so the suggestion comes from a record rather than a guess.
+
 ### Keeping older apps up to date: /template-sync
 
 Apps built months ago don't get template improvements on their own. Run `/template-sync` in the app. It reads the `Template: <url> vX.Y.Z` line in CLAUDE.md, explains what changed (from the CHANGELOG) and shows the plan before touching anything:

@@ -10,21 +10,26 @@ Each entry says what changed and the real problem that prompted it. Apps record 
 
 ## [Unreleased]
 
-From two milestone retros on an app built from this template.
+## [3.4.3] - 2026-12-05
+
+From a second retro on the same app, after a milestone and its first real end-to-end run against the live third-party services.
 
 ### Added
 
-- **`npm run screens` (reference `scripts/screens.mjs`), and `/build` step 4 uses it.** To save screenshots for the reviewer, `/build` wrote a throwaway spec into `e2e/`, ran it and deleted it; to look at a page with other data it hand-started the server on another port with a temp database, and had to put a script in the project root before it could import Playwright. It happened in two milestones running. `npm run screens -- <path> <name> [--seed]` builds if the source changed, starts the app on a free port against a temp database (seeded with `--seed`), saves full-page screenshots at the app's viewports to `test-results/screenshots/<name>-<width>.png`, then stops the server and deletes the database. Bootstrap installs it with the rest of the reference harness, and the weekly harness smoke test runs it.
-- **When the right result looks like nothing happened, change the starting state first** (`.claude/rules/testing.md`). A browser test for "Retry on an item that still fails keeps it failed" passed whether or not Retry did anything: the error shown was the same before and after. The red step couldn't expose it (the button didn't exist yet); the reviewer did. The rule now says to make the starting state differ from the expected end state (a different error, a marker value) whenever the expected result is "unchanged", "still failed" or "skipped".
-- **Test reused code with the state only the new caller brings** (`.claude/rules/testing.md`, under "Failure paths are part of the slice"). Extracting a shared step for a second caller turned "update only if it changed" into "always update". Harmless for the first caller, which never had an existing value; on the second it could overwrite a good one. Tests covered the new caller's happy path only, and the reviewer caught it.
-- **Create test records with helpers in the seed module** (`.claude/rules/testing.md`; the reference `seed.ts` now exports `addBook`). A browser test inserted a record by hand with a made-up file path. When the page started showing that file, the request 404'd, the console-error fixture failed the test, and it cost an e2e cycle; the same inline `INSERT` had been copied into two unit tests. With one helper per main entity, a new required field changes one function.
+- **Two rules for edits that remove or half-apply.** The v3.4.2 rule covered a replacement that matches nothing. It did not cover a slice-replace from an index to end-of-file, which silently deleted five freshly written tests (caught only because the test count fell), nor a multi-file script that aborted midway: the files it had already written stayed written, so re-running it applied those edits twice and five duplicated lines reached a commit.
+- **A rule for flags on shared state.** Four flags were added to one long-lived object across three milestones, and every one produced a reviewer finding of the same shape: a timestamp never cleared, a long-running operation with no in-flight guard, a second concurrent caller sending a duplicate request. Two were blockers — one orphaned a resource on a third-party service, the other destroyed a record of live state. Each now has to say who sets it, who clears it, and what a concurrent caller does.
+- **A rule that a guard needs a test that fails without it.** A reviewer deleted an `|| this.attempting` clause and all 182 tests stayed green: the guard was dead code. The existing rule covered assertions that cannot fail; nothing covered the code.
+- **A rule that e2e must neither read real user state nor be disturbed by it.** One milestone produced both halves: a code path that would have read the developer's own application config during tests, and a test asserting a global hotkey registration that failed whenever the real app was running — with a bare "expected true, received false" and no hint why.
 
 ### Changed
 
-- **The Next step names the exact command to type** (`/handoff`, `/build` step 5, and a new first Workflow bullet in CLAUDE.md). After `/clear` the user typed "continue"; `docs/progress.md` said to run `/build …`, but `/build` is user-only (`disable-model-invocation`), so Claude couldn't start it and the user had to work out the command themselves. The Next step is now written as "Type: `<exact command>`" on its own line, and CLAUDE.md tells Claude to answer "continue" with that command.
-- **The release steps check that the tag matches `VERSION`** (MAINTAINING.md). Release 3.5.0 was tagged `v3.4.2`: that commit's `VERSION` says 3.5.0 but there was no `v3.5.0` tag, so `/template-sync --to v3.5.0` failed with "tag not found".
+- **`/build` step 1: an acceptance criterion resting on unobserved third-party behaviour is an assumption, not a fact.** An AC stated the app must make no "end broadcast" API call, resting on a provider flag ending the broadcast when ingestion stopped. Three milestones, and a test that scanned the source and failed if the call was ever added, were built on it. The first real run disproved it, and the user's broadcast stayed live. Such an AC now has to be mirrored into architecture.md's Assumptions and marked unverified until a real run.
 
-## [3.5.0] - 2026-12-05
+### Fixed
+
+- **`VERSION` said 3.5.0 while the release was tagged `v3.4.2`.** The previous release's PR chose the number from the semver rules in this file's preamble rather than from the tag, so `main` claimed a version that no tag matched, and `template-sync` (which resolves `--to` from the newest `v*` tag) reported "3.4.1 → 3.4.2" against files calling themselves 3.5.0. `VERSION` and the heading now follow the tag. **The version number is the maintainer's to choose**; see MAINTAINING.md.
+
+## [3.4.2] - 2026-12-05
 
 From a retro on an app built from this template, after two milestones: every finding was something any next app would hit.
 
