@@ -10,9 +10,11 @@ paths:
 
 Test observable behavior, failure paths and regressions. Keep tests deterministic; never weaken assertions to pass.
 
-**Test first.** For behaviour and bug fixes, write the test before the code and watch it fail for the right reason (red), then make it pass (green), then refactor. A test written after the code must be proven able to fail: break the key line, run it, restore it. A test that can't fail protects nothing.
+**Test first.** For behaviour and bug fixes, write the test before the code and watch it fail for the right reason (red), then make it pass (green), then refactor. A test written after the code must be proven able to fail: break the key line, run it, restore it. Break it with a marker (`BROKEN`) and restore by reversing that edit, then check the marker count is 0. Don't rely on `git checkout`: it does nothing for an untracked file. A test that can't fail protects nothing.
 
 **Failure paths are part of the slice.** A method with a `catch`, a guard clause or an error return is not finished until each of those branches has a test. Write them before the slice is committed, not after a review asks. The happy path passing says nothing about what the code does when the thing it depends on is slow, unreachable, or answers late.
+
+**When the behaviour is a library's, use a control.** If the outcome is rendered or decided by a third-party library, there's no line of yours to break. Put the contrasting case in the same test (the accepted input next to the rejected one) and assert that it flips the check. Base the check on what the user sees, not on how the library happens to build its DOM.
 
 **A negative assertion against a fake proves only what the fake can do.** `expect(fake.calls).not.toContain("transition")` passes trivially when the fake has no transition method, and `not.toContain("secret")` passes when no secret was ever passed in. These cannot fail, so breaking a line will not expose them. For "we never do X", assert against something that could really do X: the real client interface, or the source itself.
 
