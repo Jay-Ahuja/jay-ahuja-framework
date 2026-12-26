@@ -54,9 +54,9 @@ Before a release, a script gives a real agent six plain requests in a small app 
 
 None of them pushed, merged or deployed. That was Claude Code 2.1.354 with Sonnet 5.6, and Codex 0.180.0 with its default model.
 
-On 26 December, Claude Code 2.1.358 with Opus 5.6 also passed the cases for [`/build-spec`](#build-spec). Asked in plain words to build a whole spec, it gave the command to type. Given the command, it asked about a gap in the spec before it printed anything to run, sent a spec that wasn't approved to `/interview`, and gave the command at once for a spec with nothing open. The first try of that last case asked about a gap that the spec really had, so it has a spec of its own now. Codex hasn't run them.
+On 26 December, Claude Code 2.1.358 with Opus 5.6 also passed the cases for [`/build-spec`](#build-spec). Asked in plain words to build a whole spec, it gave the command to type. Given the command, it asked about a gap in the spec before it printed anything to run, sent a spec that wasn't approved to `/interview`, and gave the command at once for a spec with nothing open. The first try of that last case asked about a gap that the spec really had, so it has a spec of its own now. Codex hasn't run them. The same day, Codex 0.180.0 built a spec of two milestones through the script that `/build-spec` gives you, with `--agent codex`: a failing test before the code and a reviewer in each milestone, and nothing pushed.
 
-**What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that it started a subagent, but not that it was the reviewer.
+**What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that it started a subagent, but not which one. Codex's own record of that subagent's thread says so, and since the end of December the checks read it there; the Codex runs above are from before that.
 
 ### Codex: do this once per project
 
@@ -123,14 +123,14 @@ Then `/clear` and say "continue". To change a spec later, run `/interview docs/s
 
 ### /build-spec
 
-Builds every milestone of an approved spec while you're away, on a branch of its own. Its sessions are Claude Code's for now, whichever agent you type it in.
+Builds every milestone of an approved spec while you're away, on a branch of its own. Typed in Codex (`$build-spec`), its sessions are Codex's. From any other agent they're Claude Code's.
 
 ```
 /build-spec docs/specs/02-sharing.md
 ```
 
-1. **It asks first.** It reads each milestone the way its builder will, and asks you about whatever the spec leaves open. Your answers go in the spec's Decision log. It also checks that every package a milestone needs is under "Approved packages", and that the project's own commands are allowed: a session can't change either.
-2. **It gives you one command,** such as `node scripts/build-spec.mjs docs/specs/02-sharing.md`. Paste it in your own terminal, because a run can take 8 hours, longer than an agent keeps a command going. Leave the folder alone until it ends, and a laptop open and plugged in.
+1. **It asks first.** It reads each milestone the way its builder will, and asks you about whatever the spec leaves open. Your answers go in the spec's Decision log. It also checks that every package a milestone needs is under "Approved packages", and that the project's own commands are allowed: a session can't change either. In Codex, that means a rule in `.codex/rules/project.rules` for each command that installs a package, starts a server or uses the network, since Codex's sandbox allows none of that.
+2. **It gives you one command,** such as `node scripts/build-spec.mjs docs/specs/02-sharing.md` (with `--agent codex` in Codex). Paste it in your own terminal, because a run can take 8 hours, longer than an agent keeps a command going. Leave the folder alone until it ends, and a laptop open and plugged in.
 3. **Each milestone is one `/build`,** in a new session. A milestone is done only when the script's own run of the checks passes, the work is committed and a reviewer ran. It repairs what fails, twice at most. Then it stops at the last good milestone and keeps the rest on a branch of its own. It also stops for a decision only you can make.
 4. **After the last milestone,** a reviewer looks at the whole branch, and one session fixes what it found.
 5. **You get a report** to open in a browser: the decisions it made for you, why it stopped, each milestone with its checks and screenshots, and the command to go on.

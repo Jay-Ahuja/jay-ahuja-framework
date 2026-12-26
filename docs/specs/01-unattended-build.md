@@ -106,6 +106,7 @@ Each run keeps its files in the project's git folder (`git rev-parse --git-dir`,
 | `logs/m2-try1.jsonl` | the full record of one session. The final review's are `review-try1.jsonl`                                                                                                                                    |
 | `screenshots/m2/`    | copies of the images in `test-results/screenshots/` that the milestone wrote or changed, because the next milestone may overwrite them. Links aren't followed. The final review's go in `screenshots/review/` |
 | `left/m2/`           | what Git couldn't keep of a milestone that failed. The next one gets a number                                                                                                                                 |
+| `schemas/`           | with Codex, the shapes of a milestone's report and of the final review's, which Codex reads from a file                                                                                                       |
 | `report.html`        | the report: one page with its styles inside, which loads nothing from elsewhere. It links the copies of the screenshots by their path from there                                                              |
 | `locks/`             | an empty file for each run that's going, named after its process                                                                                                                                              |
 
@@ -185,7 +186,9 @@ Deleting the folder forgets the run. The branch and its commits stay.
 ## Integrations and non-functional
 
 - **Claude Code and Codex:** started as separate processes, without the variables of a session you're in. Nothing a session started (a dev server, a browser) may be left behind. A process group of its own isn't enough for that: Claude Code gives each command another one, and what its command started is under nothing any more once that command has ended. So the script gives everything it starts a variable, and ends every process that has it, is under one that has it, or is in the same group.
-- **Model:** the one the user normally uses. `--model` changes it for the run.
+- **Which agent:** Claude Code, or Codex with `--agent codex`. A run that has started before goes on with the agent it had, unless `--agent` says otherwise.
+- **Codex** runs each session in its sandbox (`workspace-write`: no network, nothing may listen on a port, and it writes only in the folder and the temporary one), and nobody is asked for more. What a rule in `.codex/rules/` allows runs outside it. Its own record of each thread, under `~/.codex/sessions/` (`CODEX_HOME`), says what the stream doesn't: the model, the usage limit, how the turn ended, and which subagents ran and whether they finished. So the sessions aren't `--ephemeral`, and they're in Codex's history.
+- **Model:** the one the user normally uses: Claude Code's from its settings, Codex's from the top of `~/.codex/config.toml`. `--model` changes it for the run.
 - **Limits, with flags:** `--session-minutes 90`, `--hours 8`, `--repairs 2`.
 - **Cost:** runs on the account the agent is signed in to. There's no spending limit in this version. The report shows what each session used, as the agent reports it.
 - **Sleep:** on macOS the script keeps the computer awake with `caffeinate`. A closed lid still puts a laptop to sleep.
@@ -197,7 +200,7 @@ Deleting the folder forgets the run. The branch and its commits stay.
 - **This spec stays in the template's repo.** It goes under `templateOnly`, so new apps don't get it. The template check skips numbered specs, because a spec names commands and files that don't exist yet. Because it isn't an app's spec, its criteria, assumptions and next step are not copied into docs/requirements.md, docs/architecture.md and docs/progress.md: those are empty forms for apps. They live here instead.
 - **AGENTS.md is one word under its cap of 800.** Adding `/build-spec` to the commands only the user starts means shortening something else.
 - After editing `.claude/`, run `node scripts/agent-files.mjs` and `node scripts/template/plugins.mjs`.
-- **Checks for this repo** (AGENTS.md's Commands are `TODO` here on purpose): `node scripts/template/check.mjs`, `node --test tests/template/*.test.mjs`, both generators with `--check`, and the Formatting step of `.github/workflows/template-ci.yml`, which is Prettier and none of the others.
+- **Checks for this repo** (AGENTS.md's Commands are `TODO` here on purpose): `node scripts/template/check.mjs`, `node --test tests/template/*.test.mjs`, both generators with `--check`, and the Formatting step of `.github/workflows/template-ci.yml`, which is Prettier and none of the others. Prettier needs `--config docs/reference/pre-commit/.prettierrc.json` from there too: without it, it wraps every file at 80 columns.
 - `VERSION` and the `[Unreleased]` heading are the maintainer's. Each milestone adds its own lines under that heading.
 
 ## Acceptance criteria
@@ -248,7 +251,7 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 **Codex and plugins**
 
-- [ ] AC25: Every unit criterion from AC1 to AC22 also passes with the fake `codex`, and AC4 passes with the real one. [unit, e2e]
+- [x] AC25: Every unit criterion from AC1 to AC22 also passes with the fake `codex`, and AC4 passes with the real one. [unit, e2e]
 - [ ] AC26: The Claude Code and Codex plugins contain the skill and the script, and the command the skill prints works in an app that was set up by the plugin. [unit, e2e]
 
 **Before release**
@@ -272,7 +275,7 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
-**Built so far:** milestones 1 to 6 (2026-12-26). Next: `/build docs/specs/01-unattended-build.md milestone 7`.
+**Built so far:** milestones 1 to 7 (2026-12-26). Next: `/build docs/specs/01-unattended-build.md milestone 8`.
 
 ## Risks and assumptions
 
@@ -316,7 +319,23 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **`/build-spec` works when it's typed in a headless session,** although it's a skill that only the user may start. Such a session has no AskUserQuestion, so it asked with a numbered list, and waited. The four cases of milestone 6 passed with Opus 5.6: a plain request got the command to type, a spec that wasn't approved was sent to `/interview`, the ratings spec got the question where ratings are kept and no command, and a spec with nothing open got the command at once. `spec-ready` passed only after the change below. On the final code, after the review, all four passed in one run, in 3 to 22 seconds and for $0.09 to $0.26 each.
 - **A session that looks for gaps finds real ones.** In the search spec it asked what `read` prints without a title, which the spec doesn't say. So the case with nothing to ask has a spec of its own (decision 78). It also asked whether capitals matter in `read`, which the code settles, and read all of the script first. The skill now says that what the code does settles a question, and that the script checks the rest itself.
 
-**Assumptions, unverified until a real run** (1 to 7 are verified, see above; 9 is settled)
+**Seen in Codex 0.180.0** (2026-12-26, with probes in the behaviour test app, and a server of our own as the API for the limit and the sign-in)
+
+- **`codex exec` reads more of its prompt from stdin** until that's closed, so a session with an open stdin waits for ever. The script gives it none.
+- **Trust is for the folder as Codex sees it.** On a Mac `/var` is `/private/var`, and with the other path Codex said that the project's settings were left out. The script passes the real path.
+- **`--output-schema` needs every field in `required`,** or the turn fails with a 400. The answer is the last `agent_message`, as JSON text.
+- **`--ephemeral` stops subagents:** the subagent finds no record of the thread that started it. Without it, each thread has its record in `~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl`. A subagent's begins with `agent_role`, then a copy of the history that started it, and has a `task_complete` when it's done.
+- **`--ignore-user-config` still loads your own `~/.codex/rules`.** A rule there that forbade `git log` stopped it in a session. A rule without a decision allows. `codex execpolicy check` says what the rules decide about a command, and fails on a file it can't read.
+- **The sandbox has no network** (`curl` exits 6, `npm` can't find the registry), **makes `.git` read-only, and nothing in it may listen on a port** (`EPERM` on 127.0.0.1). The temporary folder can be written. git-guard's rules allow `git add` and `git commit`, so those run outside it.
+- **A rule lets a command out of the sandbox only when the whole line is allowed.** With a rule for `curl -sI <url>`, that ran outside, and so did two of them with `&&` or `;` when each had a rule. `curl … && echo`, `echo; curl …` and `curl … 2>&1` stayed in the sandbox. A rule for `npm install zod` also allows `npm install zod left-pad`, but not `npm install -D zod`.
+- **A command that needed approval never ran:** its record has no exit code. One that the sandbox stopped has one (128). What a rule forbids isn't in the stream at all, only in the thread's own record, as `Rejected("\`<command>\` rejected: <reason>")`, quoted the way Rust prints a string.
+- **At a usage limit:** one request, no tries again, a turn that fails with "You've hit your usage limit", and in the record `usage_limit_exceeded` with the window at 100 percent and when it resets. **A sign-in that isn't valid any more:** `unauthorized`. `codex login status` says you're signed in, and exits 0, also then, and says no date.
+- **What a session used:** the turn's tokens in the stream, with what came from the cache. The time is in the record (`duration_ms`), the subagents' tokens in their own records, and no cost anywhere.
+- **Codex gives each command variables of its own,** such as `CODEX_SANDBOX` and `CODEX_THREAD_ID`, so a run started from a Codex session would pass them on. The script leaves them out there.
+- `-c developer_instructions=…` adds to the session's instructions, and `$build` in the prompt starts the skill.
+- **The case `spec` passed with the real Codex** and its default model, on the code of milestone 7 before its review: both milestones test-first, a reviewer in each that its own record names, everything committed and nothing pushed, in 264 seconds and 1,308,525 tokens. Codex warned on stderr that it refuses every approval, as it should here. A session that ran `npm test && git add … && git commit …` got 128 from the sandbox, and then ran `git add` and `git commit` on their own, which git-guard's rules let out.
+
+**Assumptions, unverified until a real run** (1 to 7 are verified, see above; 8 and 9 are settled)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
 2. With `--permission-prompts none`, a command that git-guard wants to ask about is refused and the session goes on. Breaks at: milestone 1.
@@ -325,7 +344,7 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 5. An allow rule for `npm install zod` doesn't also allow `npm install zod other`. Breaks at: milestone 3. The `package.json` check covers it either way.
 6. At a usage limit, the session's record says when it resets. Verified with a server of our own that sends the headers Claude Code looks for. The real API may send others. Then the script stops, and doesn't wait. Breaks at: the first real limit.
 7. `claude auth status` gives the date the sign-in expires (seen in 2.1.354).
-8. Codex's record says that a subagent ran, but not which one (seen in 0.180.0), so there the reviewer check is weaker. Breaks at: milestone 7.
+8. ~~Codex's record says that a subagent ran, but not which one (seen in 0.180.0), so there the reviewer check is weaker.~~ Settled in milestone 7: the subagent's own record says (decision 84).
 9. ~~A session doesn't change what the check commands run.~~ Settled in milestone 2: it could, so the script now looks for it (decisions 36 and 37).
 10. `claude auth status` exits 0 for every way of signing in, and a session can sign in without the user's own settings. Someone who signs in through those settings (`apiKeyHelper`, or variables under `env`) passes the start condition, and then the first session fails. Seen with one subscription only. Breaks at: the first user who signs in another way.
 11. The installed Claude Code knows `--permission-prompts none`. An older one fails in the first session, when the branch is already there. Breaks at: the first user with an older version.
@@ -345,6 +364,13 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 25. `/build-spec` reads the allow list by eye. A rule in another form (`Bash(npm test *)`, or one that covers more) can be taken for missing, or a missing one for there. Then a command is refused in the run, and the report names the line, as before. Breaks at: an app with rules of its own.
 26. `/build-spec` reads the script's files by name: in `state.json` `stopped`, `open`, `problems` and the statuses, the command to go on in `report.html`, and the files in `locks/`. No test ties the skill to the script. Breaks at: a rename in scripts/build-spec.mjs.
 27. The behaviour cases of `/build-spec` look for the skill's own words, such as "plugged in" and "don't edit". Breaks at: a reworded step 5, or a model that says it in other words.
+28. Codex keeps the record of each thread where 0.180.0 does, with the same names: the model in `turn_context`, the limits in `token_count`, how a turn ended in `task_complete`, and a subagent's `agent_role` in its first line. Without them, the report has no model or time, a usage limit stops the run instead of waiting, and no reviewer counts, so no milestone is done. Breaks at: a Codex that keeps them elsewhere, or in another shape.
+29. A Codex command without an exit code was refused. Breaks at: a Codex that gives one to a refused command, or none to one that was stopped another way.
+30. Codex writes what a rule forbids as it did in 0.180.0. With other words, that command isn't listed as refused. Breaks at: a Codex that changes them.
+31. Codex holds a line of commands joined with `|` against its rules one by one, as it does with `&&` and `;`. A pipe wasn't tried. Breaks at: the first refused pipe that the suggested rules don't let out.
+32. The installed Codex knows `--approvals-reviewer`, `--ignore-user-config`, `--dangerously-bypass-hook-trust` and `-c developer_instructions`. An older one fails in the first session, when the branch is already there. Breaks at: the first user with an older Codex.
+33. At a real usage limit, Codex's record says when it resets, as it did with our own server. Otherwise the run stops, and doesn't wait. Breaks at: the first real limit with Codex.
+34. A Codex session can do its work in the sandbox, and gets out of it only for what a rule allows. A check that needs the network or a port and has no rule can't be run by the session, only by the script. Breaks at: a project whose unit tests start a server.
 
 ## Decision log
 
@@ -429,6 +455,19 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 76 | What does `/build-spec` do with a run that has started before? | It takes the command to go on from the report, so the flags stay, and adds `--from` only for a milestone that you built by hand since. A milestone that stopped with a question gets it asked, and the answer goes in the spec on the run's branch. It changes nothing when a run is going, or was cut off with its work still `open` on the branch, because the next start puts that work aside, with whatever was committed on top. A run that finished, or whose branch is gone, it only names. On another branch it gives the `git switch` and stops, as the script would. | agent |
 | 77 | Where is `/build-spec` before milestones 7 and 8? | In the template for every agent, since AGENTS.md is the same for all of them, and it says that the sessions are Claude Code's. The plugins leave it out and never mention it until milestone 8. The start pages for Codex and Antigravity name it from milestone 7. | agent |
 | 78 | How are AC23 and AC24 tested? | Four behaviour cases. `whole-spec` asks in plain words. `spec-gap` has the ratings spec, whose gap stops `spec-blocked`. `spec-draft` isn't approved. `spec-ready` has nothing to ask and must get the command, so a skill that asks about everything doesn't pass. It has a spec of its own, `01-count.md`, because a real session found a gap in the search spec. | agent |
+| 79 | How does a run choose its agent? | `--agent claude` or `codex`, Claude Code when it isn't given. A run that has started before goes on with the agent it had, unless `--agent` says otherwise. Then the next sessions are the other one's, and the report has both. | agent |
+| 80 | How may a Codex session act when nobody can approve anything? | In Codex's `workspace-write` sandbox, with approvals going to the user, who isn't there, so each one is refused. What a rule in `.codex/rules/` allows runs outside the sandbox. The folder and its hooks are trusted for the session only, and your own `config.toml` isn't loaded. | agent |
+| 81 | How does a Codex session install an approved package? | With a rule in `.codex/rules/project.rules` for each command that installs one, which `/build-spec` adds and commits when you say yes. The script doesn't start while one is missing, and prints them. | user |
+| 82 | What if your own Codex rules allow something? | The run doesn't start, and names those rules: every session would get them, and Codex can't leave them out. Rules that only ask or forbid are fine. | user |
+| 83 | `--ephemeral`? | No: with it, a subagent can't start (seen in 0.180.0). So the sessions are in Codex's history, and their records are where the script reads the reviewer, the model, the usage limit and how a session ended. | agent |
+| 84 | When did a Codex reviewer run? | When a subagent's own record says `agent_role: "reviewer"` and has a `task_complete` without an error. | agent |
+| 85 | What does a Codex session cost? | Not known: Codex says tokens only. The report says so, and adds the tokens of its subagents. Its total is "All of it" when every session said its time, and either every one or none said a cost. | agent |
+| 86 | A Codex sign-in that ends during the run? | No warning before the run: `codex login status` says no date, and exits 0 also when the sign-in doesn't work any more. A session that ends with `unauthorized` stops the run with `codex login`. | agent |
+| 87 | The shape of a Codex report? | The same as Claude Code's, with every field required, as Codex needs. A field that doesn't apply comes back empty and is left out. The shapes are files in the run's folder, `schemas/`. | agent |
+| 88 | The line that would allow a refused Codex command? | A `prefix_rule` for `.codex/rules/project.rules`, one for each part that no rule allows yet, as `codex execpolicy check` decides with the project's rules and yours. None for a script, a package, a rule that asks or forbids, or a command with a redirect, a variable or brackets, which no rule lets out of the sandbox. | agent |
+| 89 | Codex's own variables? | In a run started from a Codex session (`CODEX_THREAD_ID` is there), every `CODEX_` variable but `CODEX_HOME` and `CODEX_API_KEY` is left out. | agent |
+| 90 | Codex rules it can't read? | The run doesn't start, and names the file with what Codex says about it. | agent |
+| 91 | Commands that need a port or the network, with Codex? | A rule each, which `/build-spec` asks you about. In the sandbox nothing may listen on a port (seen in 0.180.0), so a session couldn't run the browser tests otherwise. | agent |
 
 ## Open questions
 

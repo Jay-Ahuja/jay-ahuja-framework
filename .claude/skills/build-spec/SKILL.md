@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 Get this spec ready to build unattended: $ARGUMENTS
 
-This skill writes no code and doesn't start the run. Nobody can answer a question during the run, so it settles them now, then gives the user one command for their own terminal: a run can take 8 hours, longer than an agent's session keeps a command going. The run's sessions are Claude Code's, whichever agent you're in now, so it needs `claude` installed and signed in. Say so first if you aren't Claude Code.
+This skill writes no code and doesn't start the run. Nobody can answer a question during the run, so it settles them now, then gives the user one command for their own terminal: a run can take 8 hours, longer than an agent's session keeps a command going. In Codex, the run's sessions are Codex's (`--agent codex`), and need `codex` installed and signed in. From any other agent they're Claude Code's, and need `claude`: say so first if you aren't Claude Code.
 
 Below, `<spec name>` is the spec's file name without `.md`, and the run's folder is `build-spec/<spec name>/` in the folder that `git rev-parse --git-dir` names.
 
@@ -45,7 +45,11 @@ A session may not change these, so each one that's missing stops the run.
 
 - **Packages:** every npm package a milestone needs that no `package.json` has yet must be under "Approved packages" in the spec: one line, names only, with commas between them, or `none`. Ask about each one that isn't, and add the ones the user approves. Outside a `package.json` project, ask the user to install them before the run.
 - **The Install line in AGENTS.md:** when an approved package makes it wrong, such as one that says there's nothing to install, ask the user, and fix it now. A check (All checks, Build, the browser tests) can't change now: the run checks that they pass before it starts. When one only works after a milestone, say the run will stop there, and suggest building that milestone by hand first.
-- **Allowed commands:** a session runs only what `.claude/settings.json` allows. Each command under Commands that a session runs (all checks, tests, e2e, lint, typecheck, build, screenshots, seed) needs a line under `permissions.allow`, such as `"Bash(npm run e2e:*)"`. Ask before you add the missing ones: that changes permissions.
+- **Allowed commands, with Claude Code:** a session runs only what `.claude/settings.json` allows. Each command under Commands that a session runs (all checks, tests, e2e, lint, typecheck, build, screenshots, seed) needs a line under `permissions.allow`, such as `"Bash(npm run e2e:*)"`. Ask before you add the missing ones: that changes permissions.
+- **Allowed commands, with Codex:** a session runs commands in Codex's sandbox, which has no network, and where nothing may listen on a port. Only a rule in `.codex/rules/project.rules` lets a command out, and nobody is there to approve one:
+  - Each approved package needs a rule for each command that installs it. The script refuses to start without them, and prints them: `prefix_rule(pattern = ["npm", "install", "zod"], decision = "allow")`, and the same with `"-D"`.
+  - Each command under Commands that starts a server or uses the network (e2e, screenshots, the dev server, a seed that downloads) needs one too, such as `prefix_rule(pattern = ["npm", "run", "e2e"], decision = "allow")`. A rule allows every command that starts with its words, and it applies only when the whole command is allowed: `npm run e2e 2>&1` stays in the sandbox.
+  - Ask before you add any: that changes permissions. Your own rules in `~/.codex/rules` may only ask or forbid. The script won't start while one allows something, since every session would get it.
 
 The script checks the other start conditions itself when it starts, so there's no need to read it.
 
@@ -62,16 +66,16 @@ Commit what steps 2 and 3 changed, if anything: `docs(spec): settle <spec name> 
 Print the command, to paste in a terminal in this folder:
 
 ```
-node scripts/build-spec.mjs <spec path> [--from <n>]
+node scripts/build-spec.mjs <spec path> [--agent codex] [--from <n>]
 ```
 
-For a run that has started before, take the command to go on from its `report.html`, if there is one: it keeps the flags that the run was started with, such as `--model`. Set `--from` as step 4 says.
+`--agent codex` is for Codex, as the top says. For a run that has started before, take the command to go on from its `report.html`, if there is one: it keeps the flags that the run was started with, such as `--model`. Set `--from` as step 4 says. Without `--agent`, a run goes on with the agent it had.
 
 Then say, in a few short lines:
 
 - Until the run ends, the folder is its own: don't edit, commit or switch branches here.
 - Leave the computer on and plugged in, and a laptop open. It keeps a Mac awake, but a closed lid still puts it to sleep.
-- It runs on the account `claude` is signed in to, with your usual model (`--model` changes it), for up to 8 hours (`--hours`).
+- It runs on the account `claude` (or `codex`) is signed in to, with your usual model (`--model` changes it), for up to 8 hours (`--hours`).
 - Ctrl+C stops it safely, and the same command goes on from there.
 - At the end it prints a summary and a link to its report. The work is on the branch `build-spec/<spec name>`, for you to look at and merge. It never pushes.
 
