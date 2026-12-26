@@ -731,14 +731,20 @@ function thread(id) {
     .split("\n")
     .flatMap((line) => [parsed(line) ?? []].flat());
 }
-/** What the session answered in the shape it was given. What doesn't apply comes back empty, and is left out here. */
+/** The fields that a report may leave out. Codex fills in every one, so there one that doesn't apply is empty. */
+const OPTIONAL = new Set(
+  [REPORT, FINDINGS.properties.findings.items].flatMap((schema) =>
+    Object.keys(schema.properties).filter((k) => !schema.required.includes(k)),
+  ),
+);
+/** What the session answered in the shape it was given, without the fields it left empty that it may leave out. */
 function answer(text) {
   const report = parsed(text ?? "");
   if (!report || typeof report !== "object" || Array.isArray(report)) return undefined;
   const tidy = (o) =>
     Object.fromEntries(
       Object.entries(o)
-        .filter(([, v]) => v !== "")
+        .filter(([k, v]) => !(v === "" && OPTIONAL.has(k)))
         .map(([k, v]) => [
           k,
           Array.isArray(v) ? v.map((x) => (x && typeof x === "object" ? tidy(x) : x)) : v,
@@ -772,7 +778,7 @@ function readCodex(text, only) {
     if (e.type === "turn.failed") record.error = e.error?.message;
     const item = e.type === "item.completed" ? e.item : undefined;
     if (item?.type === "agent_message") message = item.text;
-    if (item?.type === "collab_tool_call" && item.tool === "spawn_agent" && item.status === "completed")
+    if (item?.type === "collab_tool_call" && item.tool === "spawn_agent")
       spawned.push(...(item.receiver_thread_ids ?? []));
     // It never ran, so it has no exit code.
     if (item?.type === "command_execution" && item.status === "failed" && item.exit_code === null)
@@ -811,21 +817,45 @@ function readCodex(text, only) {
     out: (usage.output_tokens ?? 0) + theirs("output_tokens"),
   };
   if (only === "used") return record;
-  // A rule that forbids a command leaves it out of the stream: only its own record has it, in Rust's way of quoting.
+  // What a rule forbids, and what a hook refuses, never ran: only the thread's own record has those. A rule's reason is
+  // quoted twice in Rust's way, the hook's not at all, and its command is in the script that the session ran.
+  const calls = new Map(
+    own.flatMap((e) => (/_call$/.test(e.payload?.type ?? "") ? [[e.payload.call_id, e.payload]] : [])),
+  );
   const outputs = own.flatMap((e) =>
-    /_call_output$/.test(e.payload?.type ?? "") ? [e.payload.output].flat().map((o) => o?.text ?? o) : [],
+    /_call_output$/.test(e.payload?.type ?? "")
+      ? [e.payload.output].flat().map((o) => ({ text: String(o?.text ?? o), call: e.payload.call_id }))
+      : [],
   );
-  const forbidden = outputs.flatMap((o) =>
-    [...String(o).matchAll(/Rejected\(\\"`([^`]+)` rejected: ([^]*?)\\"\)/g)].map(([, command, why]) =>
-      [command, why].map((s) => s.replace(/\\(.)/g, "$1").replace(/\\(.)/g, "$1")),
-    ),
+  const STRING = /"(?:\\[^]|[^"\\])*"/;
+  const forbidden = outputs.flatMap(({ text }) =>
+    [...text.matchAll(new RegExp(`message: (${STRING.source})`, "g"))].flatMap(([, literal]) => {
+      const [, inner] = new RegExp(`^Rejected\\((${STRING.source})\\)$`).exec(unrust(literal)) ?? [];
+      const said = inner ? unrust(inner) : "";
+      const at = said.lastIndexOf("` rejected: ");
+      return said.startsWith("`") && at > 0 ? [codexRefusal(said.slice(1, at), said.slice(at + 12))] : [];
+    }),
   );
-  record.refused = [
-    ...asked.map((command) => codexRefusal(command)),
-    ...forbidden.map(([command, why]) => codexRefusal(command, why)),
-  ];
+  const hooked = outputs.flatMap(({ text, call }) =>
+    [...text.matchAll(/Command blocked by PreToolUse hook: ([^\n]*)/g)].map(([, why]) => {
+      const input = calls.get(call)?.input ?? calls.get(call)?.arguments ?? "";
+      const commands = [...String(input).matchAll(new RegExp(`\\bcmd"?\\s*:\\s*(${STRING.source})`, "g"))]
+        .map(([, c]) => parsed(c))
+        .filter((c) => typeof c === "string");
+      const command = commands.find((c) => why.includes(c)) ?? commands.at(-1) ?? "a command";
+      return { command, lines: [], why: `No line allows this: a hook forbids it (${why})` };
+    }),
+  );
+  record.refused = [...asked.map((command) => codexRefusal(command)), ...forbidden, ...hooked];
   return record;
 }
+/** A string literal as Rust writes it for debugging, without its quotes and escapes, such as \\" and \\u{1b}. */
+const unrust = (literal) =>
+  literal
+    .slice(1, -1)
+    .replace(/\\(u\{([0-9a-fA-F]+)\}|[^])/g, (_, c, hex) =>
+      hex ? String.fromCodePoint(parseInt(hex, 16)) : ({ n: "\n", t: "\t", r: "\r", 0: "\0" }[c] ?? c),
+    );
 
 /** What a word of shell stands for, without its quotes. */
 const unquote = (word) =>
@@ -870,8 +900,15 @@ function ruleFor(command) {
 const ruleLine = (command) =>
   `prefix_rule(pattern = [${argv(command).map(toml).join(", ")}], decision = "allow")`;
 /** Whether a line of shell is only commands with their words, which is all that Codex holds against its rules. */
-const plain = (command) =>
-  !/[<>$`(){}]|(^|[^&])&($|[^&])/.test(command.replace(/'[^']*'|"(?:\\[^$`]|[^"\\$`])*"|\\[^]/g, "w"));
+function plain(command) {
+  const bare = command.replace(/'[^']*'|"(?:\\[^$`]|[^"\\$`])*"|\\[^]/g, "w");
+  return !/[<>$`(){}#]|(^|[^&])&($|[^&])/.test(bare) && !pieces(bare).some((c) => /^\w+=/.test(c));
+}
+/** Whether a rule for these words would let packages in: it allows whatever follows them. */
+const installsWith = (command) =>
+  /^(npm (i|in|install|isntall|add)|pnpm (i|install|add)|yarn add|bun (i|install|add))( |$)/.test(
+    argv(command).join(" "),
+  );
 /**
  * What a Codex session wasn't allowed to do, with the rules for .codex/rules/project.rules that would allow it. `forbids`
  * is the reason of a rule that forbids it. What a rule asks about, nobody can answer, and a rule for it wouldn't help:
@@ -889,16 +926,21 @@ function codexRefusal(command, forbids) {
   if (!plain(run))
     return told(
       [],
-      "No line can allow this as it's written: Codex lets commands out of its sandbox only without redirects such as 2>&1, variables or brackets",
+      "No line can allow this as it's written: Codex lets commands out of its sandbox only without redirects such as 2>&1, variables, comments or brackets",
     );
   const decisions = parts.map(ruleFor);
   if (decisions.some((d) => d === "prompt" || d === "forbidden"))
-    return told([], "No line allows this: a rule in .codex/rules asks you first, or forbids it");
+    return told([], "No line allows this: a rule asks you first, or forbids it, in .codex/rules or your own");
   const needed = parts.filter((_, i) => decisions[i] !== "allow");
   if (needed.some((c) => pieces(c).some(addsPackage)))
     return told(
       [],
       'A package has to be under "Approved packages" in the spec, with a rule for its install command: a rule for this one would only end the next run.',
+    );
+  if (needed.some(installsWith))
+    return told(
+      [],
+      "No line should allow this: a rule allows whatever follows its words, so one for this would let any package in too.",
     );
   const lines = needed.map(ruleLine);
   return told(
@@ -1876,35 +1918,33 @@ function yourCodexModel() {
   const top = fs.readFileSync(f, "utf8").split(/^\s*\[/m)[0]; // before the first table
   return /^\s*model\s*=\s*["']([^"'\n]+)["']/m.exec(top)?.[1];
 }
-/** The calls to prefix_rule in a rules file, without what's in its comments. */
+/** The rules in a rules file, wherever they are written, without what's in its comments: each call with its text. */
 function ruleCalls(text) {
   const found = [];
-  let [depth, start, open] = [0, -1, ""];
+  const open = []; // the depth and the start of each call that isn't closed yet
+  let [depth, quote] = [0, ""];
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (open) {
+    if (quote) {
       if (c === "\\") i++;
-      else if (c === open) open = "";
-    } else if (c === '"' || c === "'") open = c;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
     else if (c === "#") i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
-    else if (depth === 0 && /^prefix_rule\s*\(/.test(text.slice(i, i + 40)) && !/\w/.test(text[i - 1] ?? ""))
-      start = i;
+    else if (/^(prefix|network)_rule\s*\(/.test(text.slice(i, i + 40)) && !/\w/.test(text[i - 1] ?? ""))
+      open.push([depth, i]);
     else if ("([{".includes(c)) depth++;
-    else if (")]}".includes(c) && --depth === 0 && start >= 0) {
-      found.push(text.slice(start, i + 1));
-      start = -1;
-    }
+    else if (")]}".includes(c) && --depth === open.at(-1)?.[0]) found.push(text.slice(open.pop()[1], i + 1));
   }
   return found;
 }
-/** Your own Codex rules that allow a command. A rule allows unless it says otherwise (seen in 0.180.0). */
+/** Your own Codex rules that allow something. A rule allows unless it says otherwise (seen in 0.180.0). */
 function yourAllowingRules() {
   const yours = path.join(codexHome(), "rules") + path.sep;
   return rulesFiles()
     .filter((f) => f.startsWith(yours))
     .flatMap((f) =>
       ruleCalls(fs.readFileSync(f, "utf8"))
-        .filter((call) => !/\bdecision\s*=\s*["'](prompt|forbidden)["']/.test(call))
+        .filter((call) => !/\bdecision\s*=\s*["'](prompt|forbidden|deny)["']/.test(call))
         .map((call) => `${f}: ${short(call, 200)}`),
     );
 }
@@ -2092,7 +2132,7 @@ if (!claude) {
   const yours = yourAllowingRules();
   if (yours.length)
     stop(
-      `Your own Codex rules allow commands, and every session would get them, outside Codex's sandbox. A session may only do what this project allows, so move these out of ${path.join(codexHome(), "rules")} until the run is over:\n  ${yours.join("\n  ")}`,
+      `Your own Codex rules allow something, and every session would get that: a command outside Codex's sandbox, or a host on the network. A session may only do what this project allows, so move these out of ${path.join(codexHome(), "rules")} until the run is over:\n  ${yours.join("\n  ")}`,
     );
   // Its sandbox has no network. Only a rule lets an install out of it, and a session may not add one.
   const blocked = installs().filter((command) => ruleFor(command) !== "allow");

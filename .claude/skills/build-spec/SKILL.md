@@ -49,7 +49,7 @@ A session may not change these, so each one that's missing stops the run.
 - **Allowed commands, with Codex:** a session runs commands in Codex's sandbox, which has no network, and where nothing may listen on a port. Only a rule in `.codex/rules/project.rules` lets a command out, and nobody is there to approve one:
   - Each approved package needs a rule for each command that installs it. The script refuses to start without them, and prints them: `prefix_rule(pattern = ["npm", "install", "zod"], decision = "allow")`, and the same with `"-D"`.
   - Each command under Commands that starts a server or uses the network (e2e, screenshots, the dev server, a seed that downloads) needs one too, such as `prefix_rule(pattern = ["npm", "run", "e2e"], decision = "allow")`. A rule allows every command that starts with its words, and it applies only when the whole command is allowed: `npm run e2e 2>&1` stays in the sandbox.
-  - Ask before you add any: that changes permissions. Your own rules in `~/.codex/rules` may only ask or forbid. The script won't start while one allows something, since every session would get it.
+  - Ask before you add any: that changes permissions, and what such a command starts, such as the app and its tests, runs outside the sandbox too. Your own rules in `~/.codex/rules` may only ask or forbid. The script won't start while one allows something, since every session would get it.
 
 The script checks the other start conditions itself when it starts, so there's no need to read it.
 

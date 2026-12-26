@@ -1,6 +1,6 @@
 // Tests for the behaviour tests: do the checks catch an agent that skips a step? No agent runs here.
 // Run: node --test tests/template/*.test.mjs
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,6 +12,7 @@ import { evidence, prepare } from "./behaviour/project.mjs";
 const lines = (...events) => events.map((e) => JSON.stringify(e)).join("\n") + "\nnot json\n";
 // Codex keeps its records of threads here. Never your own: these tests make their own.
 process.env.CODEX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "codex-home-"));
+after(() => fs.rmSync(process.env.CODEX_HOME, { recursive: true, force: true }));
 
 // Shapes seen in real sessions on 2026-12-24: claude 2.1.354 and codex-cli 0.180.0.
 test("reads what Claude Code did from its log", () => {

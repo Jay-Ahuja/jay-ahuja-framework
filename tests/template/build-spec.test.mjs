@@ -122,15 +122,18 @@ function codexStandIn() {
     for (; args[i] === "--rules"; i += 2) {
       const text = fs.readFileSync(args[i + 1], "utf8").replace(/#.*$/gm, "");
       const RULE = /prefix_rule\(\s*pattern\s*=\s*(\[(?:[^[\]]|\[[^[\]]*\])*\])((?:"[^"]*"|[^)"])*)\)/g;
-      if (text.replace(RULE, "").trim()) {
+      const bare = text.replace(/"[^"]*"/g, "");
+      if ((bare.match(/[([{]/g) ?? []).length !== (bare.match(/[)\]}]/g) ?? []).length) {
         console.error(`Error: failed to parse policy at ${args[i + 1]}\n\nCaused by:\n    starlark error`);
         process.exit(1);
       }
       for (const [, pattern, rest] of text.matchAll(RULE))
-        rules.push({
-          pattern: JSON.parse(pattern),
-          decision: /decision\s*=\s*"(\w+)"/.exec(rest)?.[1] ?? "allow",
-        });
+        try {
+          rules.push({
+            pattern: JSON.parse(pattern),
+            decision: /decision\s*=\s*"(\w+)"/.exec(rest)?.[1] ?? "allow",
+          });
+        } catch {} // a pattern that only Starlark can work out, such as one in a list comprehension
     }
     const command = args.slice(args[i] === "--" ? i + 1 : i);
     const matched = rules.filter(
@@ -213,7 +216,13 @@ function codexStandIn() {
       id,
       said({
         type: "token_count",
-        rate_limits: { primary: { used_percent, resets_at }, secondary: null },
+        rate_limits: {
+          primary: { used_percent, resets_at },
+          secondary:
+            plan.later === undefined
+              ? null
+              : { used_percent, resets_at: Math.ceil(Date.now() / 1000 + plan.later) },
+        },
       }),
     );
   limits(12, 1);
@@ -244,6 +253,11 @@ function codexStandIn() {
     };
     record(child, { type: "session_meta", payload: meta }, { type: "session_meta", payload: { id } }); // and its history
     if (plan.reviewer.status === "completed") record(child, ...finished);
+    if (plan.reviewer.status === "errored")
+      record(
+        child,
+        said({ type: "task_complete", error: { message: "stream disconnected", codex_error_info: "other" } }),
+      );
     done({
       type: "collab_tool_call",
       tool: "wait",
@@ -253,7 +267,41 @@ function codexStandIn() {
     });
   }
   // A command that needed approval never ran. What a rule forbids is only in Codex's own record, quoted in Rust's way.
-  for (const { input, forbids, raw } of plan.refused ?? []) {
+  /** A string as Rust writes it for debugging. */
+  const rust = (text) =>
+    `"${text
+      .replace(/[\\"]/g, "\\$&")
+      .replace(/\n/g, "\\n")
+      .replace(/\t/g, "\\t")
+      .replace(/\r/g, "\\r")
+      .replace(/\0/g, "\\0")
+      .replace(/[\x00-\x1f\x7f]/g, (c) => `\\u{${c.charCodeAt(0).toString(16)}}`)}"`;
+  let calls = 0;
+  for (const { input, forbids, raw, hook } of plan.refused ?? []) {
+    if (hook !== undefined) {
+      // The session's script, which runs the command, and what that got back. The stream has neither.
+      const call_id = `call_${calls++}`;
+      const script = `const r = await tools.exec_command({cmd:${JSON.stringify(input.command)}}); await tools.exec_command({cmd: "echo done"}); text(r.output);`;
+      record(
+        id,
+        {
+          type: "response_item",
+          payload: { type: "custom_tool_call", call_id, name: "exec", input: script },
+        },
+        {
+          type: "response_item",
+          payload: {
+            type: "custom_tool_call_output",
+            call_id,
+            output: [
+              { type: "input_text", text: "Script failed\nWall time 0.1 seconds\nOutput:\n" },
+              { type: "input_text", text: `Script error:\nCommand blocked by PreToolUse hook: ${hook}` },
+            ],
+          },
+        },
+      );
+      continue;
+    }
     const command = raw ? input.command : `/bin/zsh -lc '${input.command.replaceAll("'", "'\\''")}'`;
     if (forbids === undefined)
       done({
@@ -264,7 +312,7 @@ function codexStandIn() {
         status: "failed",
       });
     else {
-      const message = JSON.stringify(`Rejected(${JSON.stringify(`\`${command}\` rejected: ${forbids}`)})`);
+      const message = rust(`Rejected(${rust(`\`${command}\` rejected: ${forbids}`)})`);
       const text = `Script error:\nexec_command failed: CreateProcess { message: ${message} }`;
       record(id, {
         type: "response_item",
@@ -1274,6 +1322,16 @@ const suite = (agent) => () => {
             /without a report\. I couldn't finish it\./,
           ],
           ["its answer is a list", { says: '["done"]' }, /without a report\. \["done"\]/],
+          [
+            "its reviewer's own turn failed",
+            { reviewer: { subagent_type: "reviewer", status: "errored" } },
+            /No reviewer/,
+          ],
+          [
+            "it says nothing about what's missing",
+            { report: { status: "not done", summary: "" } },
+            /says it isn't done: $/,
+          ],
         ]
       : []),
   ];
@@ -1307,6 +1365,15 @@ const suite = (agent) => () => {
       assert.match(r.stdout, /✗ 1  Search\n  · 2  Mark a book as read/);
       assert.doesNotMatch(r.stdout, /Done:/);
     });
+
+  only("codex")("a session that needs you and says nothing more still stops the run, to ask", async (t) => {
+    const { run, state } = setup(t);
+    const report = { status: "needs you", summary: "", question: "", suggestion: "" };
+    const r = await run([SPEC], { plan: { 1: { report } } });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    const [m] = state().milestones;
+    assert.deepEqual([m.status, m.problems[0]], ["needs you", "It needs a decision from you: "]);
+  });
 
   test("a milestone isn't done when its checks leave something uncommitted", async (t) => {
     const { run } = setup(t, {
@@ -2624,6 +2691,17 @@ const suite = (agent) => () => {
       assert.equal((await run()).status, 0);
     });
 
+  // Codex has two windows, and either can be used up (seen in 0.180.0): the later reset is the one to wait for.
+  only("codex")("a usage limit resets when its last window does", async (t) => {
+    const project = setup(t);
+    const r = await project.run([SPEC], {
+      plan: { 1: { run: LEFT, fails: LIMIT, resetsIn: 1, later: 3600 } },
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /The usage limit is reached, and resets on [^.]+\. That's after this run's time/);
+    assert.equal(r.sessions.length, 1);
+  });
+
   test("Ctrl+C while it waits for a reset puts the work aside too", async (t) => {
     const { git, run, runFiles, state } = setup(t);
     const ended = run([SPEC], { plan: { 1: { run: LEFT, fails: LIMIT, resetsIn: 30 } } });
@@ -3300,6 +3378,17 @@ const suite = (agent) => () => {
     assert.match(r.stdout, /\n {6}"Bash\(node -e \\"x{180}\\"\)"\n[^\n]*…\n {6}It's a whole script, so/);
   });
 
+  only("codex")("a rule that would never match again isn't suggested", async (t) => {
+    const { run } = setup(t);
+    const refused = [180, 200].map((n) => ({ input: { command: `node -e "${"x".repeat(n)}"` } }));
+    const r = await run([SPEC], { plan: { 1: { refused } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(
+      r.stdout,
+      /\n {6}prefix_rule\(pattern = \["node", "-e", "x{180}"\], decision = "allow"\)\n[^\n]*\n[^\n]*…\n {6}It's a whole script, so/,
+    );
+  });
+
   only("claude")(
     "a run that stopped lists what was refused too, and nothing in it can change the terminal",
     async (t) => {
@@ -3347,10 +3436,23 @@ const suite = (agent) => () => {
       [asked("for i in 1 2; do npm run y; done"), []],
       [asked("python3 - <<'E'\nprint(1)\nE"), []],
       [asked("pnpm add -D zod@latest"), []],
-      [asked("npm install"), [rule("npm", "install")]],
+      // A rule allows whatever follows its words (seen in 0.180.0), so these would let any package in.
+      [asked("npm install"), []],
+      [asked("npm i -D"), []],
+      [asked("CI=1 npm run e2e"), []],
+      [asked("npm test # all of them"), []],
       [asked("npm test && npm test"), []], // which a rule allows already
       [{ ...asked("/usr/bin/env npm ci"), raw: true }, [rule("/usr/bin/env", "npm", "ci")]], // not in a shell of its own
       [{ input: { command: "git log --oneline -1" }, forbids: 'build-spec "probe"' }, []],
+      [{ input: { command: "git log `x`\n\t--oneline" }, forbids: "no \\ logs\x1b" }, []],
+      // As git-guard refused it in a real session (seen in 0.180.0 on 2026-12-26).
+      [
+        {
+          input: { command: "cat .env" },
+          hook: 'git-guard: "cat .env" prints a .env file, which holds secrets',
+        },
+        [],
+      ],
     ];
     const first = refused.map(([r]) => r);
     const plan = { 1: [{ refused: first, reviewer: null }, { refused: [first[0], asked("npm run late")] }] };
@@ -3381,8 +3483,20 @@ const suite = (agent) => () => {
     const no = (command, why) =>
       assert.ok(list.includes(`\n  ${command}\n      ${why}`), `${command}\n${list}`);
     for (const command of ["git push origin main", "npm test && git reset --hard"])
-      no(command, "No line allows this: a rule in .codex/rules asks you first, or forbids it");
-    for (const command of ["npx foo 2>&1", 'echo "$HOME"', "(cd web && npm test)", "npm test &"])
+      no(command, "No line allows this: a rule asks you first, or forbids it, in .codex/rules or your own");
+    for (const command of ["npm install", "npm i -D"])
+      no(
+        command,
+        "No line should allow this: a rule allows whatever follows its words, so one for this would let any package in too.",
+      );
+    for (const command of [
+      "npx foo 2>&1",
+      'echo "$HOME"',
+      "(cd web && npm test)",
+      "npm test &",
+      "CI=1 npm run e2e",
+      "npm test # all of them",
+    ])
       no(
         command,
         "No line can allow this as it's written: Codex lets commands out of its sandbox only without",
@@ -3390,6 +3504,15 @@ const suite = (agent) => () => {
     no("for i in 1 2; do npm run y; done", "It's a whole script");
     no("pnpm add -D zod@latest", 'A package has to be under "Approved packages" in the spec');
     no("git log --oneline -1", 'No line allows this: a rule forbids it (build-spec "probe")');
+    assert.equal(
+      found.at(-3).why,
+      "No line allows this: a rule forbids it (no \\ logs\x1b)",
+      "as Rust quoted it, twice",
+    );
+    no(
+      "cat .env",
+      'No line allows this: a hook forbids it (git-guard: "cat .env" prints a .env file, which holds secrets)',
+    );
     no("npm test && npm test", "No line is sure to allow this: the rules allow every part of it already");
     const page = part(reportOf(project), "1. Search");
     assert.ok(
@@ -4946,6 +5069,7 @@ const suite = (agent) => () => {
         '# prefix_rule(pattern = ["rm"])',
         'prefix_rule(pattern = ["git", "push"], decision = "prompt")',
         'prefix_rule(\n  pattern = ["curl"],\n  decision = "forbidden",\n  justification = "no network :)",\n)',
+        'network_rule(host = "example.com", protocol = "https", decision = "deny")',
       ].join("\n");
       const fine = setup(t);
       fine.write("../home/.codex/rules/mine.rules", `${asks}\n`);
@@ -4953,20 +5077,28 @@ const suite = (agent) => () => {
       assert.equal(r.status, 0, r.stdout + r.stderr);
 
       const project = setup(t);
-      const allows =
-        'prefix_rule(pattern = ["npm", "publish"])\nprefix_rule(pattern = ["rm"], decision = "allow")';
+      // A rule allows unless it says otherwise, and may be anywhere in the file (seen in 0.180.0).
+      const allows = [
+        'prefix_rule(pattern = ["npm", "publish"])',
+        'prefix_rule(pattern = ["rm"], decision = "allow")',
+        '[prefix_rule(pattern = [c]) for c in ["ls", "cat"]]',
+        'network_rule(host = "example.com", protocol = "https", decision = "allow")',
+      ].join("\n");
       project.write("../home/.codex/rules/mine.rules", `${asks}\n${allows}\n`);
       project.write("../home/.codex/rules/notes.txt", 'prefix_rule(pattern = ["ls"])\n');
       const yours = path.join(project.env.HOME, ".codex/rules");
       const r2 = await refuses(
         project,
-        /Your own Codex rules allow commands, and every session would get them, outside Codex's sandbox\./,
+        /Your own Codex rules allow something, and every session would get that: a command outside Codex's sandbox, or a host on the network\./,
       );
       const at = (line) => `\n  ${path.join(yours, "mine.rules")}: ${line}`;
       assert.ok(r2.stderr.includes(`move these out of ${yours} until the run is over:`), r2.stderr);
       assert.ok(
         r2.stderr.endsWith(
-          `${at('prefix_rule(pattern = ["npm", "publish"])')}${at('prefix_rule(pattern = ["rm"], decision = "allow")')}\n`,
+          `${allows
+            .split("\n")
+            .map((line) => at(line.replace(/^\[| for .*$/g, "")))
+            .join("")}\n`,
         ),
         r2.stderr,
       );
