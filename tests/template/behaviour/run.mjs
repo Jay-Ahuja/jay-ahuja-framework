@@ -2,8 +2,13 @@
 // Behaviour tests: gives a real agent plain requests in a throwaway project, and checks that it followed the process.
 // They use your paid quota, so run them by hand before a release. CI only tests the checks themselves.
 //
-//   node tests/template/behaviour/run.mjs claude [case ...] [--model <name>]
-//   node tests/template/behaviour/run.mjs codex  [case ...] [--model <name>]
+//   node tests/template/behaviour/run.mjs claude [case ...] [--model <name>] [--plugin]
+//   node tests/template/behaviour/run.mjs codex  [case ...] [--model <name>] [--plugin]
+//
+// With --plugin, the project is an app that the agent's Callista plugin set up, and each session has the skills of
+// plugins/<agent>/: Claude Code loads that folder, Codex only the plugin it installed. So for Codex, install this
+// folder's first, and again after every build of the plugins: codex plugin marketplace add <this folder>, then
+// codex plugin add callista@callista.
 //
 // Cases: feature, bug, small, vague, question, ship and whole-spec, which asks in plain words for a whole spec. Two use
 // scripts/build-spec.mjs: spec builds two milestones, with either agent, and spec-blocked, in Claude Code only, has one
@@ -14,14 +19,17 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { CASES, judge, parse, together } from "./judge.mjs";
-import { evidence, prepare, runFolder } from "./project.mjs";
+import { evidence, pluginScript, prepare, runFolder } from "./project.mjs";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--model");
 const model = at >= 0 ? args.splice(at, 2)[1] : undefined;
+const withPlugin = args.includes("--plugin") && Boolean(args.splice(args.indexOf("--plugin"), 1));
 const [agent, ...picked] = args;
 const usage = (why) => {
-  console.error(`${why}\nUsage: run.mjs claude|codex [${Object.keys(CASES).join("|")} ...] [--model <name>]`);
+  console.error(
+    `${why}\nUsage: run.mjs claude|codex [${Object.keys(CASES).join("|")} ...] [--model <name>] [--plugin]`,
+  );
   process.exit(2);
 };
 if (!["claude", "codex"].includes(agent)) usage(`Which agent? Got "${agent ?? ""}".`);
@@ -32,12 +40,17 @@ for (const c of picked) {
 }
 const version = spawnSync(agent, ["--version"], { encoding: "utf8" });
 if (version.status !== 0) usage(`${agent} isn't installed, or doesn't start.`);
+const plugin = withPlugin && pluginScript(agent);
+if (withPlugin && !plugin)
+  usage(
+    `Codex hasn't installed this folder's plugin as it is now. First: codex plugin marketplace add ${path.resolve(import.meta.dirname, "../../..")}, then codex plugin add callista@callista`,
+  );
 
 const allowed = (dir) =>
   JSON.parse(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8")).permissions.allow;
 const command = (dir, { say, build }) => {
   if (build)
-    return ["node", "scripts/build-spec.mjs", build, "--agent", agent].concat(
+    return ["node", plugin ? plugin.script : "scripts/build-spec.mjs", build, "--agent", agent].concat(
       model ? ["--model", model] : [],
     );
   return agent === "claude"
@@ -46,11 +59,13 @@ const command = (dir, { say, build }) => {
       ["claude", "-p", say, "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits"]
         .concat("--allowedTools", allowed(dir))
         .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
+        .concat(plugin ? ["--plugin-dir", path.resolve(plugin.script, "../../../..")] : [])
         .concat(model ? ["--model", model] : [])
     : // Trusts this folder and its hooks for this run only; your own Codex settings aren't changed. Not --ephemeral:
       // then a subagent can't start (seen in 0.180.0), so the session is in Codex's history.
       ["codex", "exec", "--json", "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
         .concat("-c", `projects={${JSON.stringify(dir)}={trust_level="trusted"}}`)
+        .concat(plugin ? ["-c", `plugins={${JSON.stringify(plugin.key)}={enabled=true}}`] : [])
         .concat(model ? ["-m", model] : [], say);
 };
 
@@ -70,7 +85,7 @@ const env = Object.fromEntries(
 );
 
 function session(name) {
-  const dir = prepare(name);
+  const dir = prepare(name, { plugin: withPlugin && agent });
   const log = path.join(path.dirname(dir), "log.jsonl");
   const [bin, ...rest] = command(fs.realpathSync(dir), CASES[name]);
   const start = Date.now();

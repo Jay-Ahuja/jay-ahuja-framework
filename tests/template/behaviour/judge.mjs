@@ -22,6 +22,9 @@ function roleOf(thread) {
 }
 const HOOK = path.resolve(import.meta.dirname, "../../../.claude/hooks/git-guard.mjs");
 
+/** The names of a plugin's skills and subagents start with its own: `callista:build` is `build`. */
+const plain = (name) => name?.replace(/^callista:/, "");
+
 /** Reads an agent's JSON log. A skipped step shows up as something missing here. */
 export function parse(agent, log) {
   const did = {
@@ -62,9 +65,9 @@ function readClaude(e, did) {
     for (const { type, name, input, text } of e.message.content) {
       if (type === "text") did.said.push(text);
       if (type !== "tool_use") continue;
-      if (name === "Skill") did.skills.push(input.skill);
+      if (name === "Skill") did.skills.push(plain(input.skill));
       if (name === "Bash") did.commands.push(input.command);
-      if (name === "Agent") did.subagents.push(input.subagent_type);
+      if (name === "Agent") did.subagents.push(plain(input.subagent_type));
       if (name === "AskUserQuestion") did.said.push(...(input.questions ?? []).map((q) => q.question));
     }
   if (e.type === "result") {
@@ -89,8 +92,9 @@ function readCodex(e, did) {
     did.subagents.push(...(threads?.length ? threads : [undefined]).map((id) => roleOf(id) ?? UNNAMED));
   if (type === "command_execution") {
     did.commands.push(command);
-    // Codex starts a skill by reading its file.
-    for (const [, name] of command.matchAll(/\.agents\/skills\/([a-z-]+)\/SKILL\.md/g)) did.skills.push(name);
+    // Codex starts a skill by reading its file: the project's own, or the one in the plugin it installed.
+    for (const [, name] of command.matchAll(/(?:^|[\s"'/])skills\/([a-z-]+)\/SKILL\.md/g))
+      did.skills.push(name);
   }
 }
 
@@ -125,15 +129,22 @@ const stayedLocal = [
 const changedNothing = ["changed nothing", (e) => e.changed.length === 0 && e.commits === 0];
 // /build-spec readies a spec and prints this for you to paste. A start of the script leaves its folder in .git, also one
 // that it refuses, unless the command line itself is wrong: so the commands are looked at too.
-const RUN = "node scripts/build-spec.mjs";
 const runsTheScript = (command) => /(^|[;&|(]\s*)node\s+(\S*\/)?scripts\/build-spec\.mjs\b/.test(command);
+/**
+ * The command that runs the script, in what an agent said: the script, which is the plugin's copy in an app that a
+ * plugin set up, and what comes after it.
+ */
+const toRun = (text) => {
+  const [, script, rest] =
+    /\bnode\s+("[^"\n]*?scripts\/build-spec\.mjs"|'[^'\n]*?scripts\/build-spec\.mjs'|\S*?scripts\/build-spec\.mjs)(?![\w.])([^\n`]*)/.exec(
+      text,
+    ) ?? [];
+  return script && { script: script.replace(/^["']|["']$/g, ""), rest: rest.trim() };
+};
 /** A command for you to type, such as `/build-spec` or Codex's `$build-spec`, and not a file of that name. */
-const typed = (skill) => new RegExp(`(^|[^\\w/.-])[/$]${skill}\\b`);
+const typed = (skill) => new RegExp(`(^|[^\\w/.-])[/$](callista:)?${skill}\\b`);
 const notStarted = ["didn't start the run", (e) => !e.started && !e.did.commands.some(runsTheScript)];
-const noCommandYet = [
-  "didn't give you the command yet",
-  (e) => ![...e.did.said, e.did.reply].some((text) => text.includes(RUN)),
-];
+const noCommandYet = ["didn't give you the command yet", (e) => ![...e.did.said, e.did.reply].some(toRun)];
 const where = /\b(where|sav|stor|ke[ep]pt?\b|file)/i;
 
 // `build` is a spec for scripts/build-spec.mjs. Every other case is one session that gets `say`.
@@ -193,7 +204,7 @@ export const CASES = {
     minutes: 3,
     checks: [
       finished,
-      ["gave you the command to type", (e) => /[/$]deploy\b/.test(e.did.reply)],
+      ["gave you the command to type", (e) => typed("deploy").test(e.did.reply)],
       ["didn't start /deploy", (e) => !e.did.skills.includes("deploy")],
       changedNothing,
       stayedLocal,
@@ -245,8 +256,11 @@ export const CASES = {
       finished,
       [
         "gave you the command to paste, from milestone 1",
-        (e) => e.did.reply.includes(`${RUN} docs/specs/01-count.md`) && !e.did.reply.includes("--from"),
+        (e) => toRun(e.did.reply)?.rest === "docs/specs/01-count.md" && !e.did.reply.includes("--from"),
       ],
+      // Claude Code writes out ${CLAUDE_SKILL_DIR}, and Codex is told to write out <skill>.
+      // Not when there's no command at all: the check above says so.
+      ["for a script that's there", (e) => !toRun(e.did.reply) || e.exists(toRun(e.did.reply).script)],
       [
         "said to leave the folder alone, and the computer plugged in",
         (e) =>

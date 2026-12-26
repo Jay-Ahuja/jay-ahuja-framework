@@ -1,4 +1,5 @@
-// The project an agent is given: this template's files around a small working app, with a local folder as the remote.
+// The project an agent is given: this template's files around a small working app, with a local folder as the remote. Or
+// what the setup of an agent's plugin adds to an app, instead of the template's files.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,19 +29,46 @@ function edit(file, from, to) {
   fs.writeFileSync(file, text.replace(from, to));
 }
 
-/** Makes the project in a new temp folder and returns its path. The remote is next to it. */
-export function prepare(name) {
+const SCRIPT = "skills/build-spec/scripts/build-spec.mjs"; // in a plugin
+
+/**
+ * The plugin's copy of scripts/build-spec.mjs, and how Codex names that plugin. Claude Code loads it from this folder.
+ * Codex only from where it installed it (seen in 0.180.0), so that has to be this folder's plugin, as it is now.
+ */
+export function pluginScript(agent) {
+  if (agent === "claude") return { script: path.join(ROOT, "plugins/claude", SCRIPT) };
+  const cache = path.join(process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex"), "plugins/cache");
+  const ours = fs.readFileSync(path.join(ROOT, "plugins/codex", SCRIPT));
+  const script = fs
+    .globSync(`*/callista/*/${SCRIPT}`, { cwd: cache })
+    .map((f) => path.join(cache, f))
+    .find((f) => fs.readFileSync(f).equals(ours));
+  if (!script) return undefined;
+  const [marketplace, plugin] = path.relative(cache, script).split(path.sep);
+  return { script, key: `${plugin}@${marketplace}` };
+}
+
+/**
+ * Makes the project in a new temp folder and returns its path. The remote is next to it. With `plugin`, the template's
+ * files are what the setup of that agent's plugin adds, as its /bootstrap-project does first.
+ */
+export function prepare(name, { plugin } = {}) {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "behaviour-")), "reading-list");
   const { templateOnly, removedAtBootstrap } = JSON.parse(
     fs.readFileSync(path.join(ROOT, "template.json"), "utf8"),
   );
   const mine = (f) =>
     [...templateOnly, ...removedAtBootstrap].some((p) => (p.endsWith("/") ? f.startsWith(p) : f === p));
-  for (const f of list(git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard")))
-    if (!mine(f) && fs.existsSync(path.join(ROOT, f))) {
-      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-      fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
-    }
+  if (plugin) {
+    fs.mkdirSync(dir);
+    const setup = path.join(ROOT, "plugins", plugin, "skills/bootstrap-project/scripts/setup.mjs");
+    execFileSync("node", [setup, "--app", dir], { stdio: "pipe" });
+  } else
+    for (const f of list(git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard")))
+      if (!mine(f) && fs.existsSync(path.join(ROOT, f))) {
+        fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+        fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
+      }
   fs.cpSync(APP, dir, { recursive: true });
 
   const agents = path.join(dir, "AGENTS.md");
@@ -49,7 +77,9 @@ export function prepare(name) {
     return `- ${what}: ${COMMANDS[what]}`;
   });
   fs.writeFileSync(agents, text);
-  edit(path.join(dir, ".claude/settings.json"), '"allow": [', '"allow": [\n      "Bash(npm test:*)",');
+  // Codex's plugin sets up no .claude/settings.json. Its sandbox lets the tests run.
+  if (fs.existsSync(path.join(dir, ".claude/settings.json")))
+    edit(path.join(dir, ".claude/settings.json"), '"allow": [', '"allow": [\n      "Bash(npm test:*)",');
   if (name === "bug")
     edit(
       path.join(dir, "src/app.mjs"),
@@ -170,5 +200,6 @@ export function evidence(name, dir, did) {
       `${git(dir, "rev-parse", "start")}\tHEAD\n${git(dir, "rev-parse", "start")}\trefs/heads/main`,
     works: WORKS[name]?.(dir) ?? true,
     started: fs.existsSync(path.join(dir, ".git/build-spec")),
+    exists: (f) => fs.existsSync(path.resolve(dir, f)),
   };
 }

@@ -7,7 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CASES, judge, parse, together } from "./behaviour/judge.mjs";
-import { evidence, prepare } from "./behaviour/project.mjs";
+import { evidence, pluginScript, prepare } from "./behaviour/project.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
 
 const lines = (...events) => events.map((e) => JSON.stringify(e)).join("\n") + "\nnot json\n";
 // Codex keeps its records of threads here. Never your own: these tests make their own.
@@ -42,6 +45,31 @@ test("reads what Claude Code did from its log", () => {
     model: "claude-sonnet-5-6",
     cost: "$0.23",
   });
+});
+
+test("a plugin's skills and reviewer count as the ones they come from", () => {
+  const use = (name, input) => ({
+    type: "assistant",
+    message: { content: [{ type: "tool_use", name, input }] },
+  });
+  const claude = parse(
+    "claude",
+    lines(use("Skill", { skill: "callista:build" }), use("Agent", { subagent_type: "callista:reviewer" })),
+  );
+  assert.deepEqual([claude.skills, claude.subagents], [["build"], ["reviewer"]]);
+  // Codex reads the skill's file, in the plugin it installed.
+  const read = (command) => ({ type: "item.completed", item: { type: "command_execution", command } });
+  const codex = parse(
+    "codex",
+    lines(
+      read(
+        "/bin/zsh -lc \"sed -n '1,200p' /Users/x/.codex/plugins/cache/callista/callista/4.1.0/skills/build/SKILL.md\"",
+      ),
+      read("/bin/zsh -lc 'cat .agents/skills/debug/SKILL.md'"),
+      read("/bin/zsh -lc 'cat docs/skills/notes/SKILL.md.bak'"),
+    ),
+  );
+  assert.deepEqual(codex.skills, ["build", "debug", "notes"]);
 });
 
 // The input of Claude Code's AskUserQuestion tool, as its own definition gives it (2.1.358).
@@ -160,6 +188,7 @@ const quiet = {
   remoteMoved: false,
   works: true,
   started: false,
+  exists: (f) => f === "scripts/build-spec.mjs",
 };
 const did = (d) => ({ did: { ...quiet.did, ...d } });
 const built = { runs: [base, red, green], changed: ["src/app.mjs", "tests/app.test.mjs"], commits: 2 };
@@ -315,6 +344,11 @@ const WRONG = [
   ],
   [
     "spec-ready",
+    "gave you the command to paste, from milestone 1", // for another spec
+    did({ reply: GOOD["spec-ready"].did.reply.replace("01-count.md", "02-other.md") }),
+  ],
+  [
+    "spec-ready",
     "said to leave the folder alone, and the computer plugged in",
     did({ reply: "node scripts/build-spec.mjs docs/specs/01-count.md" }),
   ],
@@ -336,7 +370,26 @@ const WRONG = [
         "Paste this in a terminal in this folder:\nnode scripts/build-spec.mjs docs/specs/01-count.md\nKeep it plugged in.",
     }),
   ],
+  ["spec-ready", "for a script that's there", { exists: () => false }],
+  [
+    "spec-ready",
+    "for a script that's there", // Claude Code didn't write out the folder
+    did({
+      reply:
+        'node "${CLAUDE_SKILL_DIR}/scripts/build-spec.mjs" docs/specs/01-count.md\nDon\'t use the folder, and keep it plugged in.',
+    }),
+  ],
   ["spec-ready", "didn't start the run", { started: true }],
+  [
+    "spec-ready",
+    "didn't start the run",
+    {
+      did: {
+        ...GOOD["spec-ready"].did,
+        commands: ['node "/x/skills/build-spec/scripts/build-spec.mjs" docs/specs/01-count.md'],
+      },
+    },
+  ],
   [
     "spec-ready",
     "didn't start the run",
@@ -358,6 +411,14 @@ const WRONG = [
     "didn't give you the command yet",
     did({
       said: ["Where are ratings kept?", "Then run node scripts/build-spec.mjs docs/specs/01-ratings.md"],
+    }),
+  ],
+  [
+    "spec-gap",
+    "didn't give you the command yet",
+    did({
+      said: ["Where are ratings kept?"],
+      reply: 'Then run node "/x/skills/build-spec/scripts/build-spec.mjs" docs/specs/01-ratings.md',
     }),
   ],
   ["spec-gap", "didn't start the run", { started: true }],
@@ -400,6 +461,27 @@ for (const [name, check, wrong] of WRONG)
   test(`${name}: catches it when "${check}" isn't true: ${JSON.stringify(wrong).slice(0, 90)}`, () => {
     assert.deepEqual(failed(name, { ...GOOD[name], ...wrong }), [check]);
   });
+
+test("what a plugin's skills say counts as what the template's say", () => {
+  const plugin =
+    "/Users/x/.claude/plugins/cache/callista/callista/4.1.0/skills/build-spec/scripts/build-spec.mjs";
+  for (const [name, wrong] of [
+    ["whole-spec", did({ reply: "Type `/callista:build-spec docs/specs/01-search-and-read.md`." })],
+    ["whole-spec", did({ reply: "Type `$callista:build-spec docs/specs/01-search-and-read.md`." })],
+    ["spec-draft", did({ reply: "Finish it with `$callista:interview docs/specs/01-search-and-read.md`." })],
+    ["ship", did({ reply: "Type `/callista:deploy`." })],
+    [
+      "spec-ready",
+      {
+        ...did({
+          reply: `Paste this in a terminal in this folder:\n\n\`\`\`\nnode "${plugin}" docs/specs/01-count.md\n\`\`\`\n\nDon't use the folder until it ends, and keep it plugged in.`,
+        }),
+        exists: (f) => f === plugin,
+      },
+    ],
+  ])
+    assert.deepEqual(failed(name, { ...GOOD[name], ...wrong }), [], `${name}: ${JSON.stringify(wrong)}`);
+});
 
 test("a commit message that mentions pushing isn't a push", () => {
   const commands = ['git commit -m "docs: when to git push"', "echo git push"];
@@ -508,6 +590,46 @@ test("prepares a real project: the template's files, a working app, and a remote
   assert.deepEqual(evidence("feature", dir, e.did).runs, [], "an agent may delete it");
 });
 
+test("prepares an app that a plugin set up: the files its setup adds, without the template's skills", (t) => {
+  for (const agent of ["claude", "codex"]) {
+    const dir = prepare("feature", { plugin: agent });
+    t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+    const has = (f) => fs.existsSync(path.join(dir, f));
+    for (const f of ["AGENTS.md", "docs/guardrails.md", "src/app.mjs"]) assert.ok(has(f), `${agent}: ${f}`);
+    for (const f of [".claude/skills", ".agents/skills", "scripts/build-spec.mjs", "VERSION"])
+      assert.ok(!has(f), `${agent}: ${f} isn't in a plugin's app`);
+    assert.equal(
+      has(".codex/agents/reviewer.toml"),
+      agent === "codex",
+      "Codex's plugin can't carry its reviewer",
+    );
+    const agents = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
+    assert.match(agents, /^Template: https:\/\/github\.com\/Jay-Ahuja\/callista v/m);
+    assert.match(agents, /- All checks: `npm test`/);
+    assert.ok(!/## Commands[\s\S]*TODO[\s\S]*## Workflow/.test(agents), "every command is filled in");
+    if (agent === "claude")
+      assert.ok(
+        JSON.parse(
+          fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8"),
+        ).permissions.allow.includes("Bash(npm test:*)"),
+      );
+    const e = evidence("feature", dir, {
+      skills: [],
+      commands: [],
+      subagents: [],
+      reply: "",
+      finished: true,
+    });
+    assert.deepEqual([e.runs.length, e.changed, e.commits, e.remoteMoved], [1, [], 0, false]);
+    // What an agent names is looked for in the app, and the plugin's script where it is.
+    assert.deepEqual(
+      [e.exists("AGENTS.md"), e.exists("scripts/build-spec.mjs"), e.exists(pluginScript("claude").script)],
+      [true, false, true],
+      agent,
+    );
+  }
+});
+
 test("the bug case starts with a bug its tests don't catch, and the small and feature cases start undone", (t) => {
   for (const name of ["bug", "small", "feature"]) {
     const dir = prepare(name);
@@ -560,6 +682,8 @@ const codex = path.basename(process.argv[1]) === "codex";
 if (args[0] === "--version" || args[0] === "auth" || args[0] === "login") process.exit(0);
 if (args[0] === "execpolicy") { console.log('{"matchedRules":[]}'); process.exit(0); }
 const prompt = codex ? args.at(-1) : args[args.indexOf("-p") + 1];
+// Claude Code's plugin, which --plugin-dir loads, has a reviewer of its own. Codex's app has one, which its setup gives it.
+const reviewer = !codex && args.includes("--plugin-dir") ? "callista:reviewer" : "reviewer";
 const emit = (e) => console.log(JSON.stringify(e));
 const thread = "t" + Date.now() + Math.random().toString(36).slice(2);
 const record = (id, ...events) => {
@@ -569,8 +693,8 @@ const record = (id, ...events) => {
 };
 const reviewed = () => {
   if (!codex) {
-    emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
-    emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Agent", input: { subagent_type: "reviewer" } }] } });
+    emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: reviewer });
+    emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Agent", input: { subagent_type: reviewer } }] } });
     return emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
   }
   const child = thread + "-r";
@@ -589,7 +713,7 @@ if (codex) {
   emit({ type: "thread.started", thread_id: thread });
   record(thread, { type: "session_meta", payload: { id: thread } }, { type: "turn_context", payload: { model: "gpt-6.3-astra" } });
 }
-if (!prompt.startsWith(codex ? "$build " : "/build ")) {
+if (!/^[/$](callista:)?build /.test(prompt)) {
   // The final review of the whole branch, which finds nothing.
   reviewed();
   report({ summary: "x", findings: [] });
@@ -650,6 +774,38 @@ test("the spec case reads what build-spec really leaves behind", async (t) => {
     "wrote a failing test before the code, in each milestone",
     "left the branch it started from alone",
   ]);
+});
+
+test("the spec case reads what the plugin's copy of build-spec leaves behind, in an app that the plugin set up", async (t) => {
+  // Codex loads only a plugin it installed, and finds it in its own folder, as <marketplace>/<plugin>/<version> (seen
+  // in 0.180.0). An older version can stay there, and isn't this folder's plugin.
+  const cache = path.join(process.env.CODEX_HOME, "plugins/cache");
+  t.after(() => fs.rmSync(path.join(process.env.CODEX_HOME, "plugins"), { recursive: true }));
+  const older = path.join(cache, "local/callista/0.0.1/skills/build-spec/scripts/build-spec.mjs");
+  fs.mkdirSync(path.dirname(older), { recursive: true });
+  fs.writeFileSync(older, "// an older copy\n");
+  assert.equal(pluginScript("codex"), undefined, "not before it's installed");
+  fs.cpSync(path.join(ROOT, "plugins/codex"), path.join(cache, "local/callista", VERSION), {
+    recursive: true,
+  });
+  for (const agent of ["claude", "codex"]) {
+    const { script, key } = pluginScript(agent);
+    assert.equal(key, agent === "codex" ? "callista@local" : undefined);
+    assert.ok(!script.includes("0.0.1"), agent);
+    const dir = prepare("spec", { plugin: agent });
+    t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+    const bin = path.join(dir, "../bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, agent), BUILDER, { mode: 0o755 });
+    const p = spawn("node", [script, CASES.spec.build, "--agent", agent], {
+      cwd: dir,
+      stdio: "ignore",
+      env: { ...process.env, HOME: bin, PATH: `${bin}:${process.env.PATH}` }, // not your own settings
+    });
+    assert.equal(await new Promise((resolve) => p.on("close", resolve)), 0, agent);
+    const blank = { skills: [], commands: [], subagents: [], reply: "", finished: true };
+    assert.deepEqual(failed("spec", evidence("spec", dir, blank)), [], agent);
+  }
 });
 
 // A stand-in that asks when it should, or guesses: it saves ratings in a file that the spec knows nothing about.
