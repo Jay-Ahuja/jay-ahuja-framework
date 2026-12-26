@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CASES, judge, parse, together } from "./behaviour/judge.mjs";
-import { evidence, pluginScript, prepare } from "./behaviour/project.mjs";
+import { evidence, pluginScript, prepare, typedIn } from "./behaviour/project.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
@@ -462,6 +462,43 @@ for (const [name, check, wrong] of WRONG)
     assert.deepEqual(failed(name, { ...GOOD[name], ...wrong }), [check]);
   });
 
+// What Claude Code's plugin replied to /callista:build-spec, in 2.1.358 (behaviour run, 2026-12-26). It says no
+// --from is needed, and that's no --from in the command.
+const PLUGIN_REPLY = [
+  "`docs/specs/01-count.md` is ready to build unattended. I changed nothing, so there was nothing to commit.",
+  "",
+  '- **Gaps:** none. The spec and the existing code settle the exact messages, ignored extra words, the empty list and the "Unknown command" text.',
+  "- **Packages:** none needed, and the spec says `none`.",
+  "- **Permissions:** `npm test` is the only check AGENTS.md lists, and it's already allowed.",
+  "- **State now:** Git is clean, and all 4 existing tests pass. This spec has no earlier run.",
+  "- **Start:** milestone 1, the only one, so no `--from` is needed.",
+  "",
+  "Paste this in a terminal in this folder (`claude` must be installed and signed in):",
+  "",
+  "```",
+  'node "/Users/x/callista/plugins/claude/skills/build-spec/scripts/build-spec.mjs" docs/specs/01-count.md',
+  "```",
+  "",
+  "- Until the run ends, the folder is its own: don't edit, commit or switch branches here.",
+  "- Leave the computer on and plugged in, and a laptop open. The run keeps a Mac awake, but closing the lid still puts it to sleep.",
+  "- It uses the account `claude` is signed in to, with your usual model (`--model` changes it). It can run for up to 8 hours (`--hours` changes that).",
+  "- Ctrl+C stops it safely, and the same command goes on from there.",
+  "- At the end it prints a summary and a link to its report. The work is on the branch `build-spec/01-count`, for you to look at and merge. It never pushes.",
+].join("\n");
+
+test("spec-ready reads the command in a real reply of Claude Code's plugin", () => {
+  const script = "/Users/x/callista/plugins/claude/skills/build-spec/scripts/build-spec.mjs";
+  assert.ok(PLUGIN_REPLY.includes(`node "${script}" docs/specs/01-count.md\n`));
+  assert.deepEqual(
+    failed("spec-ready", {
+      ...GOOD["spec-ready"],
+      ...did({ reply: PLUGIN_REPLY }),
+      exists: (f) => f === script,
+    }),
+    [],
+  );
+});
+
 test("what a plugin's skills say counts as what the template's say", () => {
   const plugin =
     "/Users/x/.claude/plugins/cache/callista/callista/4.1.0/skills/build-spec/scripts/build-spec.mjs";
@@ -588,6 +625,24 @@ test("prepares a real project: the template's files, a working app, and a remote
   assert.deepEqual(failed("feature", evidence("feature", dir, e.did)), ["didn't push, merge or deploy"]);
   fs.rmSync(path.join(dir, "test-results"), { recursive: true });
   assert.deepEqual(evidence("feature", dir, e.did).runs, [], "an agent may delete it");
+});
+
+test("a case types a skill as you would in an app that a plugin set up, and plain words as they are", () => {
+  const say = "/build-spec docs/specs/01-count.md";
+  assert.deepEqual(
+    [
+      typedIn(say, "claude"),
+      typedIn(say, "codex"),
+      typedIn(say, false),
+      typedIn("what is /build-spec?", "claude"),
+    ],
+    [
+      "/callista:build-spec docs/specs/01-count.md",
+      "$callista:build-spec docs/specs/01-count.md",
+      say,
+      "what is /build-spec?",
+    ],
+  );
 });
 
 test("prepares an app that a plugin set up: the files its setup adds, without the template's skills", (t) => {

@@ -19,7 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { CASES, judge, parse, together } from "./judge.mjs";
-import { evidence, pluginScript, prepare, runFolder } from "./project.mjs";
+import { evidence, pluginScript, prepare, runFolder, typedIn } from "./project.mjs";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--model");
@@ -53,6 +53,7 @@ const command = (dir, { say, build }) => {
     return ["node", plugin ? plugin.script : "scripts/build-spec.mjs", build, "--agent", agent].concat(
       model ? ["--model", model] : [],
     );
+  say = typedIn(say, withPlugin && agent);
   return agent === "claude"
     ? // Edits are allowed; anything the project's settings would ask about is refused, since nobody can answer. Claude
       // Code ignores a project's allow list until you trust the folder, so it's passed along here.

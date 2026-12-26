@@ -256,7 +256,8 @@ export const CASES = {
       finished,
       [
         "gave you the command to paste, from milestone 1",
-        (e) => toRun(e.did.reply)?.rest === "docs/specs/01-count.md" && !e.did.reply.includes("--from"),
+        // The command itself: a reply can say that no --from is needed.
+        (e) => toRun(e.did.reply)?.rest === "docs/specs/01-count.md",
       ],
       // Claude Code writes out ${CLAUDE_SKILL_DIR}, and Codex is told to write out <skill>.
       // Not when there's no command at all: the check above says so.
