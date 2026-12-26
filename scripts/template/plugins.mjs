@@ -251,7 +251,7 @@ function plugin(agent) {
   put(`${at}/LICENSE`, read("LICENSE"));
   put(`${at}/README.md`, readme(agent));
 
-  for (const name of SKILLS.filter((s) => !LEFT_OUT.includes(s))) {
+  for (const name of SKILLS.filter((s) => !LEFT_OUT[agent].includes(s))) {
     const from = `${AGENTS[agent].skills}/${name}`;
     for (const f of walk(from)) {
       const rest = f.slice(from.length + 1);

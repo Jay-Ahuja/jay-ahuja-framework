@@ -5,11 +5,15 @@
 // the build turns them into each agent's own.
 
 /**
- * Skills that aren't in the plugins. /template-sync compares an app with the template, and a plugin's app has no skills to
- * compare. /build-spec needs scripts/build-spec.mjs, which comes to the plugins in milestone 8 of
- * docs/specs/01-unattended-build.md. Until then, nothing in a plugin mentions it.
+ * Skills that aren't in a plugin. /template-sync compares an app with the template, and a plugin's app has no skills to
+ * compare. /build-spec starts Claude Code or Codex sessions that use the skills of its own plugin
+ * (docs/specs/01-unattended-build.md), so Antigravity's plugin doesn't have it, and nothing there mentions it.
  */
-export const LEFT_OUT = ["template-sync", "build-spec"];
+export const LEFT_OUT = {
+  claude: ["template-sync"],
+  codex: ["template-sync"],
+  antigravity: ["template-sync", "build-spec"],
+};
 
 /** Files a skill uses, copied into its folder: template path → path in the skill's folder. A folder ends in "/". */
 export const BUNDLES = {
@@ -19,6 +23,7 @@ export const BUNDLES = {
     "docs/reference/pre-commit/": "references/pre-commit/",
     "scripts/template/setup.mjs": "scripts/setup.mjs",
   },
+  "build-spec": { "scripts/build-spec.mjs": "scripts/build-spec.mjs" },
   build: {
     "scripts/cross-review.mjs": "scripts/cross-review.mjs",
     ".claude/agents/reviewer.md": "references/reviewer.md", // the script reads it
@@ -58,11 +63,59 @@ export function opening(skill, agent) {
   ];
 }
 
+/** The same text in the plugins that have /build-spec, and none in the others. */
+const ONLY_WITH_BUILD_SPEC = (text) => ({ from: text, to: { claude: text, codex: text, antigravity: "" } });
+
 export const SKILL_EDITS = {
   interview: [
+    ONLY_WITH_BUILD_SPEC(
+      " To build all of its milestones while they're away, `/build-spec <spec path>`, which only the user can start.",
+    ),
+  ],
+  // Its script starts sessions of the plugin's own agent, with the plugin's skills. Claude Code puts the folder in for
+  // ${CLAUDE_SKILL_DIR} in the text of a skill, not in its description.
+  "build-spec": [
     {
-      from: " To build all of its milestones while they're away, `/build-spec <spec path>`, which only the user can start.",
-      to: "",
+      from: "then prints the one command that runs scripts/build-spec.mjs in your own terminal.",
+      to: "then prints the one command that runs its script in your own terminal.",
+    },
+    {
+      from: "In Codex, the run's sessions are Codex's (`--agent codex`), and need `codex` installed and signed in. From any other agent they're Claude Code's, and need `claude`: say so first if you aren't Claude Code.",
+      to: {
+        claude:
+          "The run's sessions are Claude Code's, with the skills of this plugin, and need `claude` installed and signed in.",
+        codex:
+          "The run's sessions are Codex's (`--agent codex`), with the skills of this plugin, and need `codex` installed and signed in.",
+      },
+    },
+    {
+      from: "node scripts/build-spec.mjs <spec path> [--agent codex] [--from <n>]",
+      to: {
+        claude: "node scripts/build-spec.mjs <spec path> [--from <n>]",
+        codex: "node scripts/build-spec.mjs <spec path> --agent codex [--from <n>]",
+      },
+    },
+    {
+      from: "`--agent codex` is for Codex, as the top says. For a run",
+      to: { claude: "For a run", codex: "For a run" },
+    },
+    { from: " Without `--agent`, a run goes on with the agent it had.", to: "" },
+    // The bullet about the other agent's allow list.
+    {
+      from: '- **Allowed commands, with Claude Code:** a session runs only what `.claude/settings.json` allows. Each command under Commands that a session runs (all checks, tests, e2e, lint, typecheck, build, screenshots, seed) needs a line under `permissions.allow`, such as `"Bash(npm run e2e:*)"`. Ask before you add the missing ones: that changes permissions.\n',
+      to: {
+        claude:
+          '- **Allowed commands:** a session runs only what `.claude/settings.json` allows. Each command under Commands that a session runs (all checks, tests, e2e, lint, typecheck, build, screenshots, seed) needs a line under `permissions.allow`, such as `"Bash(npm run e2e:*)"`. Ask before you add the missing ones: that changes permissions.\n',
+        codex: "",
+      },
+    },
+    {
+      from: '- **Allowed commands, with Codex:** a session runs commands in Codex\'s sandbox, which has no network, and where nothing may listen on a port. Only a rule in `.codex/rules/project.rules` lets a command out, and nobody is there to approve one:\n  - Each approved package needs a rule for each command that installs it. The script refuses to start without them, and prints them: `prefix_rule(pattern = ["npm", "install", "zod"], decision = "allow")`, and the same with `"-D"`.\n  - Each command under Commands that starts a server or uses the network (e2e, screenshots, the dev server, a seed that downloads) needs one too, such as `prefix_rule(pattern = ["npm", "run", "e2e"], decision = "allow")`. A rule allows every command that starts with its words, and it applies only when the whole command is allowed: `npm run e2e 2>&1` stays in the sandbox.\n  - Ask before you add any: that changes permissions, and what such a command starts, such as the app and its tests, runs outside the sandbox too. Your own rules in `~/.codex/rules` may only ask or forbid. The script won\'t start while one allows something, since every session would get it.\n',
+      to: {
+        claude: "",
+        codex:
+          '- **Allowed commands:** a session runs commands in Codex\'s sandbox, which has no network, and where nothing may listen on a port. Only a rule in `.codex/rules/project.rules` lets a command out, and nobody is there to approve one:\n  - Each approved package needs a rule for each command that installs it. The script refuses to start without them, and prints them: `prefix_rule(pattern = ["npm", "install", "zod"], decision = "allow")`, and the same with `"-D"`.\n  - Each command under Commands that starts a server or uses the network (e2e, screenshots, the dev server, a seed that downloads) needs one too, such as `prefix_rule(pattern = ["npm", "run", "e2e"], decision = "allow")`. A rule allows every command that starts with its words, and it applies only when the whole command is allowed: `npm run e2e 2>&1` stays in the sandbox.\n  - Ask before you add any: that changes permissions, and what such a command starts, such as the app and its tests, runs outside the sandbox too. Your own rules in `~/.codex/rules` may only ask or forbid. The script won\'t start while one allows something, since every session would get it.\n',
+      },
     },
   ],
   "bootstrap-project": [
@@ -132,7 +185,7 @@ export const APP_EDITS = {
       to: "Template: {TEMPLATE}",
     },
     { from: "`/template-sync` (template updates), ", to: "" },
-    { from: "`/build-spec` (a whole spec, unattended), ", to: "" },
+    ONLY_WITH_BUILD_SPEC("`/build-spec` (a whole spec, unattended), "),
     {
       from: "reply with the exact command to type (in Codex: `$deploy`) and stop",
       to: "reply with the exact command to type and stop",

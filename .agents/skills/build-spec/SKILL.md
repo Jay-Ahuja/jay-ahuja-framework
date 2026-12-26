@@ -69,7 +69,7 @@ Print the command, to paste in a terminal in this folder:
 node scripts/build-spec.mjs <spec path> [--agent codex] [--from <n>]
 ```
 
-`--agent codex` is for Codex, as the top says. For a run that has started before, take the command to go on from its `report.html`, if there is one: it keeps the flags that the run was started with, such as `--model`. Set `--from` as step 4 says. Without `--agent`, a run goes on with the agent it had.
+`--agent codex` is for Codex, as the top says. For a run that has started before, keep the flags of the command to go on in its `report.html`, if there is one, such as `--model`: they're the ones the run was started with. Its script stays the one above. Set `--from` as step 4 says. Without `--agent`, a run goes on with the agent it had.
 
 Then say, in a few short lines:
 

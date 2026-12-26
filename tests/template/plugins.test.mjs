@@ -9,11 +9,17 @@ import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const AGENTS = ["claude", "codex", "antigravity"];
-// template-sync can't update an app whose skills come from a plugin. build-spec comes in milestone 8 of
-// docs/specs/01-unattended-build.md, with its script.
-const NOT_YET = ["template-sync", "build-spec"];
+// template-sync can't update an app whose skills come from a plugin. build-spec's sessions are Claude Code's or Codex's
+// (docs/specs/01-unattended-build.md), so Antigravity's plugin doesn't have it.
+const LEFT_OUT = {
+  claude: ["template-sync"],
+  codex: ["template-sync"],
+  antigravity: ["template-sync", "build-spec"],
+};
 const SKILLS = fs.readdirSync(path.join(ROOT, ".claude/skills"));
-const SHIPPED = SKILLS.filter((s) => !NOT_YET.includes(s));
+const SHIPPED = (agent) => SKILLS.filter((s) => !LEFT_OUT[agent].includes(s));
+/** How each agent's plugin writes a command. */
+const TYPED = { claude: "/callista:", codex: "$callista:", antigravity: "/" };
 
 const temp = (t, name) => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`)));
@@ -57,8 +63,8 @@ function change(file, from, to) {
 
 // --- what a build holds ------------------------------------------------------------------------
 for (const agent of AGENTS) {
-  test(`${agent}: every skill except ${NOT_YET.join(" and ")}, and the manifest has the template's version`, () => {
-    assert.deepEqual(fs.readdirSync(path.join(plugin(agent), "skills")).sort(), [...SHIPPED].sort());
+  test(`${agent}: every skill except ${LEFT_OUT[agent].join(" and ")}, and the manifest has the template's version`, () => {
+    assert.deepEqual(fs.readdirSync(path.join(plugin(agent), "skills")).sort(), SHIPPED(agent).sort());
     const manifest = json(plugin(agent), agent === "claude" ? ".claude-plugin/plugin.json" : "plugin.json");
     assert.equal(manifest.name, "callista");
     assert.equal(manifest.version, read(ROOT, "VERSION").trim());
@@ -68,7 +74,7 @@ for (const agent of AGENTS) {
   test(`${agent}: every bundled file a skill points at is there, and nothing points at the template's folders`, () => {
     const dir = agent === "claude" ? "${CLAUDE_SKILL_DIR}" : "<skill>";
     let found = 0;
-    for (const name of SHIPPED) {
+    for (const name of SHIPPED(agent)) {
       const text = skill(agent, name);
       for (const [, p] of text.matchAll(/(?:\$\{CLAUDE_SKILL_DIR\}|<skill>)\/([\w./-]*[\w/])/g)) {
         found++;
@@ -79,9 +85,10 @@ for (const agent of AGENTS) {
       const rest = text.replaceAll(new RegExp(`${dir.replace(/[${}]/g, "\\$&")}/[\\w./-]+`, "g"), "");
       assert.doesNotMatch(
         rest,
-        /docs\/reference|(specs|tasks)\/TEMPLATE|agent-files|cross-review\.mjs|template-pr\.mjs|template\.json|template-sync|build-spec/,
+        /docs\/reference|(specs|tasks)\/TEMPLATE|agent-files|cross-review\.mjs|template-pr\.mjs|build-spec\.mjs|template\.json|template-sync/,
         name,
       );
+      if (agent === "antigravity") assert.doesNotMatch(text, /build-spec/, name);
     }
     assert.ok(found >= 8, `only ${found} bundled paths found`);
   });
@@ -119,17 +126,39 @@ test("commands are written the way each agent takes them", () => {
   assert.match(skill("codex", "build"), /Spawn the `reviewer` subagent/);
 });
 
-test("interview offers /build-spec when it hands off, except in a plugin, which doesn't have it yet", () => {
+test("interview offers /build-spec when it hands off, in each plugin that has it", () => {
   assert.match(
     read(ROOT, ".claude/skills/interview/SKILL.md"),
     /`\/build-spec <spec path>`, which only the user can start/,
   );
-  for (const agent of AGENTS) assert.doesNotMatch(skill(agent, "interview"), /build-spec/, agent);
+  for (const agent of ["claude", "codex"])
+    assert.ok(
+      skill(agent, "interview").includes(
+        `\`${TYPED[agent]}build-spec <spec path>\`, which only the user can start`,
+      ),
+      agent,
+    );
+  assert.doesNotMatch(skill("antigravity", "interview"), /build-spec/);
 });
+
+for (const agent of ["claude", "codex"])
+  test(`${agent}: build-spec comes with its script, the template's own, and gives the command that runs that one`, () => {
+    const at = path.join(plugin(agent), "skills/build-spec");
+    assert.equal(read(at, "scripts/build-spec.mjs"), read(ROOT, "scripts/build-spec.mjs"));
+    const dir = agent === "claude" ? "${CLAUDE_SKILL_DIR}" : "<skill>";
+    const text = skill(agent, "build-spec");
+    const flags = agent === "claude" ? "[--from <n>]" : "--agent codex [--from <n>]"; // its script is for one agent
+    assert.ok(text.includes(`\nnode "${dir}/scripts/build-spec.mjs" <spec path> ${flags}\n`));
+    assert.doesNotMatch(text, agent === "claude" ? /--agent|Codex's/ : /Claude Code's/);
+    // Claude Code puts the folder in for ${CLAUDE_SKILL_DIR} in a skill's text, not in its description.
+    const [, description] = /^description: (.*)$/m.exec(text);
+    assert.doesNotMatch(description, /build-spec\.mjs|CLAUDE_SKILL_DIR|<skill>/);
+    assert.ok(text.includes(`\`${TYPED[agent]}interview <spec path>\``), "in the agent's own words");
+  });
 
 test("skills stand down in a project that isn't set up; setup leaves the mark they look for", (t) => {
   for (const agent of AGENTS) {
-    for (const name of SHIPPED) {
+    for (const name of SHIPPED(agent)) {
       const says = skill(agent, name).includes("**If AGENTS.md has no `Template:` line");
       assert.equal(says, !["bootstrap-project", "explain-code"].includes(name), `${agent}/${name}`);
     }
@@ -150,7 +179,7 @@ test("bootstrap and interview both set the project up in full, whichever comes f
 
 test("claude: an app that another agent's plugin set up gets the settings it lacks", () => {
   // Not only build: /interview on its own goes on in a project that's already set up.
-  for (const name of SHIPPED.filter((s) => !["explain-code", "bootstrap-project"].includes(s)))
+  for (const name of SHIPPED("claude").filter((s) => !["explain-code", "bootstrap-project"].includes(s)))
     assert.match(skill("claude", name), /If only `\.claude\/settings\.json` is missing/, name);
   for (const agent of ["codex", "antigravity"])
     assert.doesNotMatch(skill(agent, "build"), /If only `\.claude\/settings/);
@@ -158,7 +187,7 @@ test("claude: an app that another agent's plugin set up gets the settings it lac
 
 test("a skill explains <skill> when it uses it, and only then", () => {
   for (const agent of ["codex", "antigravity"])
-    for (const name of SHIPPED) {
+    for (const name of SHIPPED(agent)) {
       const text = skill(agent, name);
       assert.equal(text.includes("`<skill>` is the folder"), text.includes("<skill>/"), `${agent}/${name}`);
     }
@@ -218,18 +247,19 @@ test("guardrails only tells people to edit settings their app has", (t) => {
 });
 
 test("skills only the user starts are still marked in each build", () => {
-  const mine = SHIPPED.filter((s) =>
+  const mine = SKILLS.filter((s) =>
     read(ROOT, ".claude/skills", s, "SKILL.md").includes("disable-model-invocation: true"),
   );
-  assert.ok(mine.includes("deploy"));
+  assert.ok(mine.includes("deploy") && mine.includes("build-spec"));
   for (const s of mine) {
-    assert.match(skill("claude", s), /^disable-model-invocation: true$/m);
-    assert.match(
-      read(plugin("codex"), "skills", s, "agents/openai.yaml"),
-      /allow_implicit_invocation: false/,
-    );
+    if (SHIPPED("claude").includes(s)) assert.match(skill("claude", s), /^disable-model-invocation: true$/m);
+    if (SHIPPED("codex").includes(s))
+      assert.match(
+        read(plugin("codex"), "skills", s, "agents/openai.yaml"),
+        /allow_implicit_invocation: false/,
+      );
     // Before anything else, so an agent that opened the file by itself stops there.
-    for (const agent of AGENTS)
+    for (const agent of AGENTS.filter((a) => SHIPPED(a).includes(s)))
       assert.match(skill(agent, s), /^---\n[^]*?\n---\n\n\*\*Only the user starts this skill\.\*\*/);
   }
 });
@@ -304,7 +334,7 @@ test("codex: the plugin has no hook; setup puts git-guard, its rules and the rev
 
 test("codex: every skill but explain-code first checks that git-guard is on, with a command that's safe when it isn't", (t) => {
   const check = /check that git-guard is on: run `([^`]+)`/i;
-  for (const name of SHIPPED) {
+  for (const name of SHIPPED("codex")) {
     const found = check.exec(skill("codex", name));
     assert.equal(found !== null, name !== "explain-code", name);
     if (found)
@@ -377,9 +407,18 @@ for (const agent of AGENTS)
     for (const f of walk(app).filter((f) => /\.(md|toml)$/.test(f)))
       assert.doesNotMatch(
         read(app, f),
-        /agent-files\.mjs|template-sync|build-spec|docs\/GUIDE|docs\/start/,
+        /agent-files\.mjs|template-sync|build-spec\.mjs|docs\/GUIDE|docs\/start/,
         f,
       );
+    // A command only the user starts, where the plugin has it.
+    assert.equal(
+      agents.includes(`\`${TYPED[agent]}build-spec\` (a whole spec, unattended)`),
+      agent !== "antigravity",
+    );
+    assert.equal(
+      walk(app).some((f) => read(app, f).includes("build-spec")),
+      agent !== "antigravity",
+    );
 
     const before = walk(app).map((f) => read(app, f));
     const second = setup(agent, app);
