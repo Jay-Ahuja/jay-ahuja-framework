@@ -1,0 +1,3 @@
+# Generated from .claude/skills/build-spec/SKILL.md by scripts/agent-files.mjs. Edit that file, not this one.
+policy:
+  allow_implicit_invocation: false

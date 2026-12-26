@@ -9,7 +9,9 @@ import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const AGENTS = ["claude", "codex", "antigravity"];
-const NOT_YET = ["template-sync"]; // it can't update an app whose skills come from a plugin
+// template-sync can't update an app whose skills come from a plugin. build-spec comes in milestone 8 of
+// docs/specs/01-unattended-build.md, with its script.
+const NOT_YET = ["template-sync", "build-spec"];
 const SKILLS = fs.readdirSync(path.join(ROOT, ".claude/skills"));
 const SHIPPED = SKILLS.filter((s) => !NOT_YET.includes(s));
 
@@ -55,7 +57,7 @@ function change(file, from, to) {
 
 // --- what a build holds ------------------------------------------------------------------------
 for (const agent of AGENTS) {
-  test(`${agent}: every skill except template-sync, and the manifest has the template's version`, () => {
+  test(`${agent}: every skill except ${NOT_YET.join(" and ")}, and the manifest has the template's version`, () => {
     assert.deepEqual(fs.readdirSync(path.join(plugin(agent), "skills")).sort(), [...SHIPPED].sort());
     const manifest = json(plugin(agent), agent === "claude" ? ".claude-plugin/plugin.json" : "plugin.json");
     assert.equal(manifest.name, "callista");
@@ -77,7 +79,7 @@ for (const agent of AGENTS) {
       const rest = text.replaceAll(new RegExp(`${dir.replace(/[${}]/g, "\\$&")}/[\\w./-]+`, "g"), "");
       assert.doesNotMatch(
         rest,
-        /docs\/reference|(specs|tasks)\/TEMPLATE|agent-files|cross-review\.mjs|template-pr\.mjs|template\.json|template-sync/,
+        /docs\/reference|(specs|tasks)\/TEMPLATE|agent-files|cross-review\.mjs|template-pr\.mjs|template\.json|template-sync|build-spec/,
         name,
       );
     }
@@ -115,6 +117,11 @@ test("commands are written the way each agent takes them", () => {
   for (const [f, text] of all("antigravity")) assert.doesNotMatch(text, /callista:/, f);
   assert.match(skill("claude", "build"), /Spawn the `callista:reviewer` subagent/);
   assert.match(skill("codex", "build"), /Spawn the `reviewer` subagent/);
+});
+
+test("interview offers /build-spec when it hands off, except in a plugin, which doesn't have it yet", () => {
+  assert.match(read(ROOT, ".claude/skills/interview/SKILL.md"), /`\/build-spec <spec path>`, which only the user can start/);
+  for (const agent of AGENTS) assert.doesNotMatch(skill(agent, "interview"), /build-spec/, agent);
 });
 
 test("skills stand down in a project that isn't set up; setup leaves the mark they look for", (t) => {
@@ -365,7 +372,7 @@ for (const agent of AGENTS)
     for (const f of walk(app).filter((f) => /\.(mjs|gitignore)$/.test(f)))
       assert.equal(read(app, f), read(ROOT, f), `${f} is the template's own`);
     for (const f of walk(app).filter((f) => /\.(md|toml)$/.test(f)))
-      assert.doesNotMatch(read(app, f), /agent-files\.mjs|template-sync|docs\/GUIDE|docs\/start/, f);
+      assert.doesNotMatch(read(app, f), /agent-files\.mjs|template-sync|build-spec|docs\/GUIDE|docs\/start/, f);
 
     const before = walk(app).map((f) => read(app, f));
     const second = setup(agent, app);

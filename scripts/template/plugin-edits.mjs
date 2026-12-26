@@ -4,8 +4,12 @@
 // text for every agent, or one per agent. Write paths and commands the template's way (`docs/reference/…`, `/build`);
 // the build turns them into each agent's own.
 
-/** Skills that aren't in the plugins. /template-sync compares an app with the template, and a plugin's app has no skills to compare. */
-export const LEFT_OUT = ["template-sync"];
+/**
+ * Skills that aren't in the plugins. /template-sync compares an app with the template, and a plugin's app has no skills to
+ * compare. /build-spec needs scripts/build-spec.mjs, which comes to the plugins in milestone 8 of
+ * docs/specs/01-unattended-build.md. Until then, nothing in a plugin mentions it.
+ */
+export const LEFT_OUT = ["template-sync", "build-spec"];
 
 /** Files a skill uses, copied into its folder: template path → path in the skill's folder. A folder ends in "/". */
 export const BUNDLES = {
@@ -55,6 +59,12 @@ export function opening(skill, agent) {
 }
 
 export const SKILL_EDITS = {
+  interview: [
+    {
+      from: "   - To build all of its milestones while they're away: `/build-spec <spec path>`, which only the user can start.\n",
+      to: "",
+    },
+  ],
   "bootstrap-project": [
     { from: "Set up a new app from this template —", to: "Set up a new app —" },
     {
@@ -122,8 +132,9 @@ export const APP_EDITS = {
       to: "Template: {TEMPLATE}",
     },
     { from: "`/template-sync` (template updates), ", to: "" },
+    { from: "`/build-spec` (a whole spec, unattended), ", to: "" },
     {
-      from: "reply with the exact command to type (in Codex with a `$`: `$deploy`) and stop",
+      from: "reply with the exact command to type (in Codex: `$deploy`) and stop",
       to: "reply with the exact command to type and stop",
     },
     {

@@ -35,8 +35,8 @@
 | Done for the day                                                                                     | `/handoff`                                                              |
 
 - Between two sizes, take the larger. When small work turns out to change behaviour, switch to `/build` and say so.
-- **Only the user starts** `/bootstrap-project` (set up a new app), `/deploy` (go live), `/retro` (after a milestone), `/architecture-review` (every few milestones), `/template-sync` (template updates), and parallel mode: `/parallel-plan`, `/implement-task`, `/review-integrate`. When one fits, or the user asks for it in plain words ("deploy it"), reply with the exact command to type (in Codex with a `$`: `$deploy`) and stop; don't open or follow its file.
-- Start the skill itself rather than working from memory of it. Starting one approves nothing: every stop for approval still applies.
+- **Only the user starts** `/bootstrap-project` (set up a new app), `/build-spec` (a whole spec, unattended), `/deploy` (go live), `/retro` (after a milestone), `/architecture-review` (every few milestones), `/template-sync` (template updates), and parallel mode: `/parallel-plan`, `/implement-task`, `/review-integrate`. When one fits, or the user asks for it in plain words ("deploy it"), reply with the exact command to type (in Codex: `$deploy`) and stop; don't open or follow its file.
+- Start the skill itself, not your memory of it. Starting one approves nothing: every stop for approval still applies.
 
 ## Rules by file
 
