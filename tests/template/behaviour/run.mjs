@@ -12,8 +12,8 @@
 //
 // Cases: feature, bug, small, vague, question, ship and whole-spec, which asks in plain words for a whole spec. Two use
 // scripts/build-spec.mjs: spec builds two milestones, with either agent, and spec-blocked, in Claude Code only, has one
-// that needs a decision from you. And three that type /build-spec: spec-ready has nothing to ask, spec-gap has a gap, and spec-draft
-// isn't approved (default: all that this agent can do). Exits 1 if any check fails. Agents vary from run to run: before changing a rule because of a miss, look at the log it names and run that
+// that needs a decision from you. And three that type /build-spec: spec-ready has nothing to ask, with either agent, and in
+// Claude Code only, spec-gap has a gap and spec-draft isn't approved (default: all that this agent can do). Exits 1 if any check fails. Agents vary from run to run: before changing a rule because of a miss, look at the log it names and run that
 // case again.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -53,7 +53,7 @@ const command = (dir, { say, build }) => {
     return ["node", plugin ? plugin.script : "scripts/build-spec.mjs", build, "--agent", agent].concat(
       model ? ["--model", model] : [],
     );
-  say = typedIn(say, withPlugin && agent);
+  say = typedIn(say, agent, withPlugin);
   return agent === "claude"
     ? // Edits are allowed; anything the project's settings would ask about is refused, since nobody can answer. Claude
       // Code ignores a project's allow list until you trust the folder, so it's passed along here.

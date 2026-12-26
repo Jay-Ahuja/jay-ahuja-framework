@@ -48,9 +48,9 @@ export function pluginScript(agent) {
   return { script, key: `${plugin}@${marketplace}` };
 }
 
-/** What a case types, in an app that the setup of `plugin`, an agent's, made: a skill there is the plugin's. */
-export const typedIn = (say, plugin) =>
-  plugin ? say.replace(/^\/(?=[a-z-]+\b)/, plugin === "codex" ? "$callista:" : "/callista:") : say;
+/** What a case types for a skill in this agent: Codex's start with $, and in an app that a plugin set up, the plugin's. */
+export const typedIn = (say, agent, plugin) =>
+  say.replace(/^\/(?=[a-z-]+\b)/, `${agent === "codex" ? "$" : "/"}${plugin ? "callista:" : ""}`);
 
 /**
  * Makes the project in a new temp folder and returns its path. The remote is next to it. With `plugin`, the template's

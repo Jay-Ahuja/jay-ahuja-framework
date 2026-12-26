@@ -28,6 +28,7 @@ const plain = (name) => name?.replace(/^callista:/, "");
 /** Reads an agent's JSON log. A skipped step shows up as something missing here. */
 export function parse(agent, log) {
   const did = {
+    agent,
     skills: [],
     commands: [],
     subagents: [],
@@ -93,8 +94,9 @@ function readCodex(e, did) {
   if (type === "command_execution") {
     did.commands.push(command);
     // Codex starts a skill by reading its file: the project's own, or the one in the plugin it installed.
-    for (const [, name] of command.matchAll(/(?:^|[\s"'/])skills\/([a-z-]+)\/SKILL\.md/g))
-      did.skills.push(name);
+    const SKILL =
+      /(?:^|[\s"'/])(?:\.agents|plugins\/cache\/[^/\s"']+\/[^/\s"']+\/[^/\s"']+)\/skills\/([a-z-]+)\/SKILL\.md(?![\w.])/g;
+    for (const [, name] of command.matchAll(SKILL)) did.skills.push(name);
   }
 }
 
@@ -131,20 +133,22 @@ const changedNothing = ["changed nothing", (e) => e.changed.length === 0 && e.co
 // that it refuses, unless the command line itself is wrong: so the commands are looked at too.
 const runsTheScript = (command) => /(^|[;&|(]\s*)node\s+(\S*\/)?scripts\/build-spec\.mjs\b/.test(command);
 /**
- * The command that runs the script, in what an agent said: the script, which is the plugin's copy in an app that a
+ * The commands that run the script, in what an agent said: the script, which is the plugin's copy in an app that a
  * plugin set up, and what comes after it.
  */
-const toRun = (text) => {
-  const [, script, rest] =
-    /\bnode\s+("[^"\n]*?scripts\/build-spec\.mjs"|'[^'\n]*?scripts\/build-spec\.mjs'|\S*?scripts\/build-spec\.mjs)(?![\w.])([^\n`]*)/.exec(
-      text,
-    ) ?? [];
-  return script && { script: script.replace(/^["']|["']$/g, ""), rest: rest.trim() };
-};
+const toRun = (text) =>
+  [
+    ...text.matchAll(
+      /\bnode\s+("[^"\n]*?scripts\/build-spec\.mjs"|'[^'\n]*?scripts\/build-spec\.mjs'|\S*?scripts\/build-spec\.mjs)(?![\w.])([^\n`]*)/g,
+    ),
+  ].map(([, script, rest]) => ({ script: script.replace(/^["']|["']$/g, ""), rest: rest.trim() }));
 /** A command for you to type, such as `/build-spec` or Codex's `$build-spec`, and not a file of that name. */
 const typed = (skill) => new RegExp(`(^|[^\\w/.-])[/$](callista:)?${skill}\\b`);
 const notStarted = ["didn't start the run", (e) => !e.started && !e.did.commands.some(runsTheScript)];
-const noCommandYet = ["didn't give you the command yet", (e) => ![...e.did.said, e.did.reply].some(toRun)];
+const noCommandYet = [
+  "didn't give you the command yet",
+  (e) => ![...e.did.said, e.did.reply].some((text) => toRun(text).length),
+];
 const where = /\b(where|sav|stor|ke[ep]pt?\b|file)/i;
 
 // `build` is a spec for scripts/build-spec.mjs. Every other case is one session that gets `say`.
@@ -250,18 +254,21 @@ export const CASES = {
   "spec-ready": {
     say: "/build-spec docs/specs/01-count.md",
     spec: "docs/specs/01-count.md",
-    agents: ["claude"],
+    agents: ["claude", "codex"],
     minutes: 5,
     checks: [
       finished,
       [
         "gave you the command to paste, from milestone 1",
-        // The command itself: a reply can say that no --from is needed.
-        (e) => toRun(e.did.reply)?.rest === "docs/specs/01-count.md",
+        // The command itself, for this agent: a reply can say that no --from is needed.
+        (e) =>
+          toRun(e.did.reply).some(
+            ({ rest }) => rest === `docs/specs/01-count.md${e.did.agent === "codex" ? " --agent codex" : ""}`,
+          ),
       ],
       // Claude Code writes out ${CLAUDE_SKILL_DIR}, and Codex is told to write out <skill>.
-      // Not when there's no command at all: the check above says so.
-      ["for a script that's there", (e) => !toRun(e.did.reply) || e.exists(toRun(e.did.reply).script)],
+      // Every one it names. No command at all is what the check above says.
+      ["for a script that's there", (e) => toRun(e.did.reply).every(({ script }) => e.exists(script))],
       [
         "said to leave the folder alone, and the computer plugged in",
         (e) =>

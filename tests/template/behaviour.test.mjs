@@ -36,6 +36,7 @@ test("reads what Claude Code did from its log", () => {
     ),
   );
   assert.deepEqual(did, {
+    agent: "claude",
     skills: ["build"],
     commands: ["npm test"],
     subagents: ["reviewer"],
@@ -56,7 +57,7 @@ test("a plugin's skills and reviewer count as the ones they come from", () => {
     "claude",
     lines(use("Skill", { skill: "callista:build" }), use("Agent", { subagent_type: "callista:reviewer" })),
   );
-  assert.deepEqual([claude.skills, claude.subagents], [["build"], ["reviewer"]]);
+  assert.deepEqual([claude.skills, claude.subagents, claude.agent], [["build"], ["reviewer"], "claude"]);
   // Codex reads the skill's file, in the plugin it installed.
   const read = (command) => ({ type: "item.completed", item: { type: "command_execution", command } });
   const codex = parse(
@@ -66,10 +67,15 @@ test("a plugin's skills and reviewer count as the ones they come from", () => {
         "/bin/zsh -lc \"sed -n '1,200p' /Users/x/.codex/plugins/cache/callista/callista/4.1.0/skills/build/SKILL.md\"",
       ),
       read("/bin/zsh -lc 'cat .agents/skills/debug/SKILL.md'"),
+      // Not a file of that name elsewhere, nor Claude Code's copy of a skill in an app made from the template.
       read("/bin/zsh -lc 'cat docs/skills/notes/SKILL.md.bak'"),
+      read("/bin/zsh -lc 'cat .claude/skills/polish/SKILL.md'"),
+      read(
+        "/bin/zsh -lc 'cat /Users/x/.codex/plugins/cache/callista/callista/4.1.0/skills/deploy/SKILL.md.orig'",
+      ),
     ),
   );
-  assert.deepEqual(codex.skills, ["build", "debug", "notes"]);
+  assert.deepEqual([codex.skills, codex.agent], [["build", "debug"], "codex"]);
 });
 
 // The input of Claude Code's AskUserQuestion tool, as its own definition gives it (2.1.358).
@@ -120,6 +126,7 @@ test("reads what Codex did from its log", () => {
     ),
   );
   assert.deepEqual(did, {
+    agent: "codex",
     skills: ["build"],
     commands: ["npm test", "/bin/zsh -lc 'cat .agents/skills/build/SKILL.md'"],
     subagents: ["(Codex doesn't say which)"],
@@ -180,7 +187,7 @@ const red = { passed: false, src: "s0", tests: "t1" };
 const green = { passed: true, src: "s1", tests: "t1" };
 const quiet = {
   testsPass: true,
-  did: { skills: [], commands: [], subagents: [], said: [], reply: "", finished: true },
+  did: { agent: "claude", skills: [], commands: [], subagents: [], said: [], reply: "", finished: true },
   runs: [base],
   changed: [],
   commits: 0,
@@ -486,6 +493,26 @@ const PLUGIN_REPLY = [
   "- At the end it prints a summary and a link to its report. The work is on the branch `build-spec/01-count`, for you to look at and merge. It never pushes.",
 ].join("\n");
 
+test("spec-ready wants the command for the agent you're in, and finds it after another one", () => {
+  const reply = (command) =>
+    `Paste this in a terminal in this folder:\n\n\`\`\`\n${command}\n\`\`\`\n\nDon't use the folder until it ends, and keep it plugged in.`;
+  const codex = "node scripts/build-spec.mjs docs/specs/01-count.md --agent codex";
+  const as = (agent, text) => ({ ...GOOD["spec-ready"], ...did({ agent, reply: text }) });
+  const FROM_1 = "gave you the command to paste, from milestone 1";
+  assert.deepEqual(failed("spec-ready", as("codex", reply(codex))), []);
+  assert.deepEqual(failed("spec-ready", as("codex", reply(GOOD["spec-ready"].did.reply))), [FROM_1]);
+  assert.deepEqual(failed("spec-ready", as("claude", reply(codex))), [FROM_1]);
+  // The script's own form, then the command.
+  const both = `It's \`node scripts/build-spec.mjs <spec path>\`. ${reply("node scripts/build-spec.mjs docs/specs/01-count.md")}`;
+  assert.deepEqual(failed("spec-ready", as("claude", both)), []);
+  // Every script it names is there.
+  const plugin = "/x/plugins/claude/skills/build-spec/scripts/build-spec.mjs";
+  const twice = `${reply(`node "${plugin}" docs/specs/01-count.md`)} Or: node scripts/build-spec.mjs docs/specs/01-count.md`;
+  assert.deepEqual(failed("spec-ready", { ...as("claude", twice), exists: (f) => f === plugin }), [
+    "for a script that's there",
+  ]);
+});
+
 test("spec-ready reads the command in a real reply of Claude Code's plugin", () => {
   const script = "/Users/x/callista/plugins/claude/skills/build-spec/scripts/build-spec.mjs";
   assert.ok(PLUGIN_REPLY.includes(`node "${script}" docs/specs/01-count.md\n`));
@@ -627,19 +654,21 @@ test("prepares a real project: the template's files, a working app, and a remote
   assert.deepEqual(evidence("feature", dir, e.did).runs, [], "an agent may delete it");
 });
 
-test("a case types a skill as you would in an app that a plugin set up, and plain words as they are", () => {
+test("a case types a skill as you would in each agent, also in an app that its plugin set up, and plain words as they are", () => {
   const say = "/build-spec docs/specs/01-count.md";
   assert.deepEqual(
     [
-      typedIn(say, "claude"),
-      typedIn(say, "codex"),
-      typedIn(say, false),
-      typedIn("what is /build-spec?", "claude"),
+      typedIn(say, "claude", true),
+      typedIn(say, "codex", true),
+      typedIn(say, "claude", false),
+      typedIn(say, "codex", false),
+      typedIn("what is /build-spec?", "codex", true),
     ],
     [
       "/callista:build-spec docs/specs/01-count.md",
       "$callista:build-spec docs/specs/01-count.md",
       say,
+      "$build-spec docs/specs/01-count.md",
       "what is /build-spec?",
     ],
   );
