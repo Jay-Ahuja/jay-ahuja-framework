@@ -55,7 +55,12 @@ function applyEdits(file, text, edits, agent) {
       throw new Error(
         `${file}: scripts/template/plugin-edits.mjs replaces this text, which is there ${times} times instead of once:\n    ${from.trim()}`,
       );
-    text = text.replace(from, () => (typeof to === "string" ? to : to[agent]));
+    const into = typeof to === "string" ? to : to[agent];
+    if (into === undefined)
+      throw new Error(
+        `${file}: scripts/template/plugin-edits.mjs has no text for ${agent} in place of this:\n    ${from.trim()}`,
+      );
+    text = text.replace(from, () => into);
   }
   return text;
 }
@@ -223,7 +228,11 @@ An app made from the Callista template already has its own copy of the skills. D
 ${UPDATE[agent]}
 \`\`\`
 
-This updates the plugin. It doesn't update the files it added to your apps.
+This updates the plugin. It doesn't update the files it added to your apps.${
+      LEFT_OUT[agent].includes("build-spec")
+        ? ""
+        : " To go on with a run after an update, ask `/build-spec` for its command again: the one a run printed names the old version's copy of the script."
+    }
 
 The full guide: ${REPO}/blob/main/docs/GUIDE.md. This folder is built from the files in ${REPO}, so send changes there.
 `,
@@ -251,7 +260,7 @@ function plugin(agent) {
   put(`${at}/LICENSE`, read("LICENSE"));
   put(`${at}/README.md`, readme(agent));
 
-  for (const name of SKILLS.filter((s) => !LEFT_OUT.includes(s))) {
+  for (const name of SKILLS.filter((s) => !LEFT_OUT[agent].includes(s))) {
     const from = `${AGENTS[agent].skills}/${name}`;
     for (const f of walk(from)) {
       const rest = f.slice(from.length + 1);

@@ -21,4 +21,4 @@ One page. The [full guide](../GUIDE.md) has the rest.
 
 After that, say what you want in plain words, or type a command such as `/build let me delete a book`. The [Claude Code page](claude-code.md#every-day) shows what to expect.
 
-**You start** the big ones (`/bootstrap-project`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync`, parallel mode). Antigravity is told not to start them itself, but nothing enforces it. It should still ask you before it pushes, merges or deploys.
+**You start** the big ones (`/bootstrap-project`, `/build-spec`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync`, parallel mode). `/build-spec` builds every milestone of a spec while you're away, in Claude Code sessions, so it needs Claude Code too. Antigravity is told not to start them itself, but nothing enforces it. It should still ask you before it pushes, merges or deploys.

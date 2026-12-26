@@ -32,6 +32,6 @@ claude plugin marketplace update callista
 claude plugin update callista@callista
 ```
 
-This updates the plugin. It doesn't update the files it added to your apps.
+This updates the plugin. It doesn't update the files it added to your apps. To go on with a run after an update, ask `/callista:build-spec` for its command again: the one a run printed names the old version's copy of the script.
 
 The full guide: https://github.com/Jay-Ahuja/callista/blob/main/docs/GUIDE.md. This folder is built from the files in https://github.com/Jay-Ahuja/callista, so send changes there.

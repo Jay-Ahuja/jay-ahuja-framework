@@ -42,7 +42,7 @@ Open the project, run `codex`, and say what you want in plain words:
 
 It says which way it picked. If you disagree, say so, or type the command yourself, such as `$build let me delete a book`.
 
-**You start** the big ones: `$bootstrap-project`, `$deploy`, `$retro`, `$architecture-review`, `$template-sync` and parallel mode. Codex doesn't offer these by itself and is told not to, but that's an instruction, not a lock.
+**You start** the big ones: `$bootstrap-project`, `$build-spec` (every milestone of a spec, in Codex sessions, while you're away), `$deploy`, `$retro`, `$architecture-review`, `$template-sync` and parallel mode. Codex doesn't offer these by itself and is told not to, but that's an instruction, not a lock.
 
 ## What to expect
 

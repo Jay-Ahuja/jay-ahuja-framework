@@ -68,12 +68,13 @@ The interview is done when **Open questions** is empty, or every remaining item 
 1. Fill in every section of the template:
    - turn decisions into requirements, flows, data, an edge-case table and UI states
    - write **testable acceptance criteria**, each tagged unit or e2e
+   - under **Approved packages**, name every npm package that a milestone needs and package.json doesn't have yet: exact names, without versions, commas between them. Anything not named there still needs the user's approval while building
 2. **Milestones as tracer bullets.**
    - **Milestone 1** is the thinnest end-to-end path through the real stack (UI → logic → data → back to UI) for the single most important happy path. It's deliberately narrow, but it's real and fully tested.
    - Each later milestone widens it: another flow, an edge-case family, a state.
    - Each milestone is one `/build`. It lists the acceptance criteria it satisfies, the tests that prove them, and its dependencies. Mark `‖` on milestones that touch disjoint files.
    - Never plan "all the database work, then all the UI": every milestone leaves the app working.
-3. **Read it back.** Send a summary of at most ~15 lines: goal, key decisions (flagging any the agent made), milestones, top risks. Revise until the user confirms.
+3. **Read it back.** Send a summary of at most ~15 lines: goal, key decisions (flagging any the agent made), new packages it approves, milestones, top risks. Revise until the user confirms.
 4. **On confirmation:**
    - Set status to `approved`.
    - Copy the acceptance criteria into docs/requirements.md and add new Assumptions to docs/architecture.md.

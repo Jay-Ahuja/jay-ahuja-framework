@@ -34,7 +34,7 @@ Open the project, run `claude`, and say what you want in plain words:
 
 It says which way it picked. If you disagree, say so, or type the command yourself, such as `/build let me delete a book`.
 
-**You start** the big ones: `/bootstrap-project`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync` and parallel mode. Claude isn't offered these and is told not to start them.
+**You start** the big ones: `/bootstrap-project`, `/build-spec`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync` and parallel mode. Claude isn't offered these and is told not to start them.
 
 **It always asks before** pushing, merging or deploying, and before deleting folders or throwing away uncommitted work. Force-pushing, skipping the commit checks and printing `.env` files are blocked.
 

@@ -50,6 +50,8 @@ Loading, empty, error and success states per screen; mobile and accessibility ne
 
 External services and how they fail; scale; performance budget; cost limits.
 
+- **Approved packages:** none <!-- or the names of the new npm packages that the milestones need, such as: zod, vitest (dev). Naming one here approves installing it. -->
+
 ## Deploy and operations
 
 Where it runs, config and secrets, and Assumptions that break at deploy.
