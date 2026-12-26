@@ -882,6 +882,7 @@ function readCodex(text, only) {
       : [],
   );
   const STRING = /"(?:\\[^]|[^"\\])*"/;
+  const QUOTED = /'(?:\\[^]|[^'\\])*'/; // JavaScript's other string, which a session's script may use too
   const forbidden = outputs.flatMap(({ text }) =>
     [...text.matchAll(new RegExp(`message: (${STRING.source})`, "g"))].flatMap(([, literal]) => {
       const [, inner] = new RegExp(`^Rejected\\((${STRING.source})\\)$`).exec(unrust(literal)) ?? [];
@@ -893,16 +894,31 @@ function readCodex(text, only) {
   const hooked = outputs.flatMap(({ text, call }) =>
     [...text.matchAll(/Command blocked by PreToolUse hook: ([^\n]*)/g)].map(([, why]) => {
       const input = calls.get(call)?.input ?? calls.get(call)?.arguments ?? "";
-      const commands = [...String(input).matchAll(new RegExp(`\\bcmd"?\\s*:\\s*(${STRING.source})`, "g"))]
-        .map(([, c]) => parsed(c))
+      const commands = [
+        ...String(input).matchAll(new RegExp(`\\bcmd"?\\s*:\\s*(${STRING.source}|${QUOTED.source})`, "g")),
+      ]
+        .map(([, c]) => parsed(c.startsWith("'") ? asJson(c) : c))
         .filter((c) => typeof c === "string");
-      const command = commands.find((c) => why.includes(c)) ?? commands.at(-1) ?? "a command";
+      // The command it names, or the one with the first part it names in quotes, as git-guard does.
+      const [, part] = /"((?:\\.|[^"\\])+)"/.exec(why) ?? [];
+      const command =
+        commands.find((c) => why.includes(c)) ??
+        commands.find((c) => part && c.includes(part)) ??
+        commands.at(-1) ??
+        "a command";
       return { command, lines: [], why: `No line allows this: a hook forbids it (${why})` };
     }),
   );
-  record.refused = [...asked.map((command) => codexRefusal(command)), ...forbidden, ...hooked];
+  // The check of the plugin's Codex skills that git-guard is on, which it must refuse, isn't something to allow.
+  const toAllow = hooked.filter(({ command }) => command !== GUARD_CHECK);
+  record.refused = [...asked.map((command) => codexRefusal(command)), ...forbidden, ...toAllow];
   return record;
 }
+/** A JavaScript string in single quotes, as JSON: its other escapes are JSON's, or it doesn't parse. */
+const asJson = (literal) =>
+  `"${literal.slice(1, -1).replace(/\\([^])|"/g, (all, c) => (c === undefined ? '\\"' : c === "'" ? "'" : all))}"`;
+/** What the plugin's Codex skills run first, to see that git-guard refuses it (scripts/template/plugin-edits.mjs). */
+const GUARD_CHECK = "cat .env.git-guard-check";
 /** A string literal as Rust writes it for debugging, without its quotes and escapes, such as \\" and \\u{1b}. */
 const unrust = (literal) =>
   literal

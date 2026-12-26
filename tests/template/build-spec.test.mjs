@@ -10,6 +10,8 @@ import { pathToFileURL } from "node:url";
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const SCRIPT = path.join(ROOT, "scripts/build-spec.mjs");
 const VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
+// The plugin's Codex skills run this first, to check that git-guard is on: it must refuse it.
+const PROBE = "cat .env.git-guard-check";
 const SPEC = "docs/specs/01-reading-list.md";
 const BRANCH = "build-spec/01-reading-list";
 const FAILED = `${BRANCH}-m1-failed`;
@@ -279,11 +281,17 @@ function codexStandIn() {
       .replace(/\0/g, "\\0")
       .replace(/[\x00-\x1f\x7f]/g, (c) => `\\u{${c.charCodeAt(0).toString(16)}}`)}"`;
   let calls = 0;
-  for (const { input, forbids, raw, hook } of plan.refused ?? []) {
+  for (const { input, forbids, raw, hook, quote, alone } of plan.refused ?? []) {
     if (hook !== undefined) {
-      // The session's script, which runs the command, and what that got back. The stream has neither.
+      // The session's script, which runs the command, and what that got back. The stream has neither. It's JavaScript,
+      // which can put a string in single quotes.
       const call_id = `call_${calls++}`;
-      const script = `const r = await tools.exec_command({cmd:${JSON.stringify(input.command)}}); await tools.exec_command({cmd: "echo done"}); text(r.output);`;
+      const cmd =
+        quote === "'"
+          ? `'${input.command.replace(/[\\']/g, "\\$&").replace(/\n/g, "\\n")}'`
+          : JSON.stringify(input.command);
+      const then = alone ? "" : ' await tools.exec_command({cmd: "echo done"});';
+      const script = `const r = await tools.exec_command({cmd:${cmd}});${then} text(r.output);`;
       record(
         id,
         {
@@ -3633,20 +3641,58 @@ const suite = (agent) => () => {
         },
         [],
       ],
+      // A real session wrote that call with single quotes, in a plugin's app (seen in 0.180.0 on 2026-12-26).
+      [
+        {
+          input: { command: "cat .env.local" },
+          hook: 'git-guard: "cat .env.local" prints a .env file, which holds secrets',
+          quote: "'",
+        },
+        [],
+      ],
+      // In quotes of both kinds. The hook's reason has the command without them (git-guard's, on 2026-12-26).
+      [
+        {
+          input: { command: `cat .env "it's"` },
+          hook: `git-guard: "cat .env it's" prints a .env file, which holds secrets`,
+          quote: "'",
+          alone: true,
+        },
+        [],
+      ],
+      // The plugin's skills check that git-guard is on with a command it must refuse: not one to allow. A line that
+      // does more is.
+      [
+        {
+          input: { command: PROBE },
+          hook: `git-guard: "${PROBE}" prints a .env file, which holds secrets`,
+          quote: "'",
+        },
+        [],
+      ],
+      [
+        {
+          input: { command: `${PROBE}; cat .env` },
+          // git-guard names each part it refuses.
+          hook: `git-guard: "${PROBE}" prints a .env file, which holds secrets. "cat .env" prints a .env file, which holds secrets`,
+        },
+        [],
+      ],
     ];
     const first = refused.map(([r]) => r);
+    const listed = refused.filter(([r]) => r.input.command !== PROBE);
     const plan = { 1: [{ refused: first, reviewer: null }, { refused: [first[0], asked("npm run late")] }] };
     const r = await run([SPEC], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const [{ refused: found }] = state().milestones;
     assert.deepEqual(
       found.map((f) => f.command),
-      [...first.map((f) => f.input.command), "npm run late"],
+      [...listed.map(([f]) => f.input.command), "npm run late"],
       "what the session asked for, and not the shell around it; once, though it was refused in both tries",
     );
     assert.deepEqual(
       found.map((f) => f.lines),
-      [...refused.map(([, lines]) => lines), [rule("npm", "run", "late")]],
+      [...listed.map(([, lines]) => lines), [rule("npm", "run", "late")]],
     );
 
     const [, list] = /\n(Refused in milestone 1[\s\S]*)\n\nBranch:/.exec(r.stdout) ?? assert.fail(r.stdout);
@@ -3685,13 +3731,28 @@ const suite = (agent) => () => {
     no("pnpm add -D zod@latest", 'A package has to be under "Approved packages" in the spec');
     no("git log --oneline -1", 'No line allows this: a rule forbids it (build-spec "probe")');
     assert.equal(
-      found.at(-3).why,
+      found.find((f) => f.command === "git log `x`\n\t--oneline").why,
       "No line allows this: a rule forbids it (no \\ logs\x1b)",
       "as Rust quoted it, twice",
     );
     no(
       "cat .env",
       'No line allows this: a hook forbids it (git-guard: "cat .env" prints a .env file, which holds secrets)',
+    );
+    no(
+      "cat .env.local",
+      'No line allows this: a hook forbids it (git-guard: "cat .env.local" prints a .env file, which holds secrets)',
+    );
+    no(
+      `cat .env "it's"`,
+      `No line allows this: a hook forbids it (git-guard: "cat .env it's" prints a .env file, which holds secrets)`,
+    );
+    assert.ok(!list.includes(`\n  ${PROBE}\n`), list);
+    assert.ok(
+      fs
+        .readFileSync(path.join(ROOT, "plugins/codex/skills/build/SKILL.md"), "utf8")
+        .includes(`run \`${PROBE}\``),
+      "the probe in the plugin's skills",
     );
     no("npm test && npm test", "No line is sure to allow this: the rules allow every part of it already");
     const page = part(reportOf(project), "1. Search");
