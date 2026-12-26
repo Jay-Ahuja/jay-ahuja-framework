@@ -154,6 +154,13 @@ for (const agent of ["claude", "codex"])
     const [, description] = /^description: (.*)$/m.exec(text);
     assert.doesNotMatch(description, /build-spec\.mjs|CLAUDE_SKILL_DIR|<skill>/);
     assert.ok(text.includes(`\`${TYPED[agent]}interview <spec path>\``), "in the agent's own words");
+    // The command a run prints names this version's folder, which an update can take away.
+    assert.match(
+      read(plugin(agent), "README.md"),
+      new RegExp(
+        `To go on with a run after an update, ask \`\\${TYPED[agent]}build-spec\` for its command again`,
+      ),
+    );
   });
 
 test("skills stand down in a project that isn't set up; setup leaves the mark they look for", (t) => {

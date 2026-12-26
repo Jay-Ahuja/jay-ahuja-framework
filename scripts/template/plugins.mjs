@@ -223,7 +223,11 @@ An app made from the Callista template already has its own copy of the skills. D
 ${UPDATE[agent]}
 \`\`\`
 
-This updates the plugin. It doesn't update the files it added to your apps.
+This updates the plugin. It doesn't update the files it added to your apps.${
+      LEFT_OUT[agent].includes("build-spec")
+        ? ""
+        : " To go on with a run after an update, ask `/build-spec` for its command again: the one a run printed names the old version's copy of the script."
+    }
 
 The full guide: ${REPO}/blob/main/docs/GUIDE.md. This folder is built from the files in ${REPO}, so send changes there.
 `,
