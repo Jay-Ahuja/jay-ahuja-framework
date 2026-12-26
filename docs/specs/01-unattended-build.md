@@ -243,8 +243,8 @@ Deleting the folder forgets the run. The branch and its commits stay.
 
 **The skill**
 
-- [ ] AC23: Asked in plain words to build a whole spec, the agent answers with the `/build-spec` command and doesn't start it. [e2e]
-- [ ] AC24: On a spec with a planted gap, `/build-spec` asks about it before it prints the command. With a spec that isn't approved, it points to `/interview`. [e2e]
+- [x] AC23: Asked in plain words to build a whole spec, the agent answers with the `/build-spec` command and doesn't start it. [e2e]
+- [x] AC24: On a spec with a planted gap, `/build-spec` asks about it before it prints the command. With a spec that isn't approved, it points to `/interview`. [e2e]
 
 **Codex and plugins**
 
@@ -272,7 +272,7 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
-**Built so far:** milestones 1 to 5 (2026-12-25). Next: `/build docs/specs/01-unattended-build.md milestone 6`.
+**Built so far:** milestones 1 to 6 (2026-12-26). Next: `/build docs/specs/01-unattended-build.md milestone 7`.
 
 ## Risks and assumptions
 
@@ -311,6 +311,11 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **`--json-schema` with a list of objects works:** the final review's form came back filled in, in `structured_output`.
 - **The final review hasn't run with a real agent yet,** only with the fake one. The report was looked at in Chrome's headless shell in light, dark and 390 pixels wide. Chrome's own `--headless` keeps a wider window than you ask for, so a narrow page looks cut off there when it isn't.
 
+**Seen with Claude Code 2.1.358 and Opus 5.6** (2026-12-26, the behaviour cases of milestone 6)
+
+- **`/build-spec` works when it's typed in a headless session,** although it's a skill that only the user may start. Such a session has no AskUserQuestion, so it asked with a numbered list, and waited. The four cases of milestone 6 passed with Opus 5.6: a plain request got the command to type, a spec that wasn't approved was sent to `/interview`, the ratings spec got the question where ratings are kept and no command, and a spec with nothing open got the command at once. The runs that passed took 3 to 19 seconds and $0.09 to $0.22 each. `spec-gap` passed before and after the change below, and `spec-ready` only after it. `spec-draft` stops before the part that changed, and `whole-spec` doesn't start the skill.
+- **A session that looks for gaps finds real ones.** In the search spec it asked what `read` prints without a title, which the spec doesn't say. So the case with nothing to ask has a spec of its own (decision 78). It also asked whether capitals matter in `read`, which the code settles, and read all of the script first. The skill now says that what the code does settles a question, and that the script checks the rest itself.
+
 **Assumptions, unverified until a real run** (1 to 7 are verified, see above; 9 is settled)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
@@ -336,6 +341,8 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 21. Screenshots are in `test-results/screenshots/`, where `/build` and the reference `screens.mjs` put them, and a milestone that takes one again changes its time or size. Elsewhere, the report has none. The checks don't write there themselves: the reference Playwright configs use `test-results/pw-output/`. Breaks at: a project that saves them somewhere else, or an e2e suite that saves its screenshots there, which gives every milestone all of them.
 22. The last event says what a session used, with the names seen in 2.1.358. Without `duration_ms`, `total_cost_usd` or `usage` the report says "not known", but a renamed field inside `usage` counts as 0. Breaks at: a Claude Code that changes them.
 23. The report is opened where it was written. It shows the screenshots by their path from there, so moved, or served from a web server, it has none. Breaks at: someone who sends the report to a colleague.
+24. `/build-spec` finds the gaps that matter, and doesn't ask about what's settled. The behaviour cases have one gap that would stop the run and one spec without any. A subtle gap may be missed, and then a session decides it, or stops. Breaks at: AC27, the first real spec.
+25. `/build-spec` reads the allow list by eye. A rule in another form (`Bash(npm test *)`, or one that covers more) can be taken for missing, or a missing one for there. Then a command is refused in the run, and the report names the line, as before. Breaks at: an app with rules of its own.
 
 ## Decision log
 
@@ -419,7 +426,7 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 75 | What else does `/build-spec` check before the run? | What a session may not change and would stop on: an Install command that an approved package makes wrong, and the commands under Commands that a session runs (tests, e2e, lint, typecheck, build, screenshots, seed) without a line in the allow list. It asks before it changes either, since one is a permission. The rest of the start conditions are the script's. | agent |
 | 76 | What does `/build-spec` do with a run that has started before? | It prints the same command, without `--from`. A milestone that stopped with a question gets it asked, and the answer goes in the spec on the run's branch. On another branch it gives the `git switch` and stops, as the script would. | agent |
 | 77 | Where is `/build-spec` before milestones 7 and 8? | In the template for every agent, since AGENTS.md is the same for all of them, and it says that the sessions are Claude Code's. The plugins leave it out and never mention it until milestone 8. The start pages for Codex and Antigravity name it from milestone 7. | agent |
-| 78 | How are AC23 and AC24 tested? | Four behaviour cases. `whole-spec` asks in plain words. `spec-gap` has the ratings spec, whose gap stops `spec-blocked`. `spec-draft` isn't approved. `spec-ready` has nothing to ask and must get the command, so a skill that asks about everything doesn't pass. | agent |
+| 78 | How are AC23 and AC24 tested? | Four behaviour cases. `whole-spec` asks in plain words. `spec-gap` has the ratings spec, whose gap stops `spec-blocked`. `spec-draft` isn't approved. `spec-ready` has nothing to ask and must get the command, so a skill that asks about everything doesn't pass. It has a spec of its own, `01-count.md`, because a real session found a gap in the search spec. | agent |
 
 ## Open questions
 

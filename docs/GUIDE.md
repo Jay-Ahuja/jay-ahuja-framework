@@ -54,6 +54,8 @@ Before a release, a script gives a real agent six plain requests in a small app 
 
 None of them pushed, merged or deployed. That was Claude Code 2.1.354 with Sonnet 5.6, and Codex 0.180.0 with its default model.
 
+On 26 December, Claude Code 2.1.358 with Opus 5.6 also passed the cases for [`/build-spec`](#build-spec). Asked in plain words to build a whole spec, it gave the command to type. Given the command, it asked about a gap in the spec before it printed anything to run, sent a spec that wasn't approved to `/interview`, and gave the command at once for a spec with nothing open. The first try of that last case asked about a gap that the spec really had, so it has a spec of its own now. Codex hasn't run them.
+
 **What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that it started a subagent, but not that it was the reviewer.
 
 ### Codex: do this once per project
