@@ -7,7 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/build-spec.mjs");
+const ROOT = path.resolve(import.meta.dirname, "../..");
+const SCRIPT = path.join(ROOT, "scripts/build-spec.mjs");
+const VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf8").trim();
 const SPEC = "docs/specs/01-reading-list.md";
 const BRANCH = "build-spec/01-reading-list";
 const FAILED = `${BRANCH}-m1-failed`;
@@ -31,7 +33,7 @@ if (args[0] === "--version") { console.log("2.1.354 (Claude Code)"); process.exi
 // It says loggedIn, and exits 0, also when that date has passed.
 if (args[0] === "auth") { console.log(process.env.OLD ? "Logged in" : JSON.stringify({ loggedIn: !process.env.SIGNED_OUT, loginExpiresAt: process.env.SIGN_IN_ENDS ?? null })); process.exit(process.env.SIGNED_OUT ? 1 : 0); }
 const prompt = args[args.indexOf("-p") + 1];
-const review = !prompt.startsWith("/build ");
+const review = !/^\\/(\\w+:)?build /.test(prompt); // a plugin's skills have its name in front
 const n = review ? "review" : prompt.match(/milestone (\\d+)/)[1];
 const tries = fs.existsSync(process.env.SEEN) ? fs.readFileSync(process.env.SEEN, "utf8").split("\\n").filter((l) => l && JSON.parse(l).n === n).length : 0;
 const planned = JSON.parse(process.env.PLAN ?? "{}")[n];
@@ -145,7 +147,7 @@ function codexStandIn() {
     process.exit(0);
   }
   const prompt = args.at(-1);
-  const review = !prompt.startsWith("$build ");
+  const review = !/^\$(\w+:)?build /.test(prompt); // a plugin's skills have its name in front
   const n = review ? "review" : prompt.match(/milestone (\d+)/)[1];
   const tries = fs.existsSync(process.env.SEEN)
     ? fs
@@ -471,8 +473,27 @@ None.
 ${questions}
 `;
 
-/** A project with a spec, and a stand-in for the agent. Every test runs once with each agent. */
-function project(t, agent, { commands = {}, files = {}, folder = "app", ...options } = {}) {
+/**
+ * A copy of the agent's Callista plugin, with this script in it as it is now, where that agent finds a plugin: Codex
+ * loads one only from its own folder of the plugins it installed (seen in 0.180.0), Claude Code one from any folder.
+ */
+function pluginCopy(agent, dir, where) {
+  const cache = path.join(dir, "home/.codex/plugins/cache");
+  const root =
+    { installed: path.join(cache, "callista/callista", VERSION), elsewhere: path.join(dir, "plugin") }[
+      where
+    ] ?? path.join(cache, where); // somewhere else in Codex's folder
+  fs.cpSync(path.join(ROOT, "plugins", agent), root, { recursive: true });
+  const script = path.join(root, "skills/build-spec/scripts/build-spec.mjs");
+  fs.copyFileSync(SCRIPT, script);
+  return { root, script };
+}
+
+/**
+ * A project with a spec, and a stand-in for the agent. Every test runs once with each agent. With `plugin`, the app was
+ * set up by that agent's Callista plugin, and runs the plugin's copy of the script.
+ */
+function project(t, agent, { commands = {}, files = {}, folder = "app", plugin, ...options } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "build-spec-")));
   t.after(() => {
     // When a test fails, what it left running (ORPHANS) may still be there. By then the number may be someone else's.
@@ -489,11 +510,23 @@ function project(t, agent, { commands = {}, files = {}, folder = "app", ...optio
     fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true });
     fs.writeFileSync(path.join(app, f), text);
   };
+  const where = plugin === true ? (agent === "codex" ? "installed" : "elsewhere") : plugin;
+  const ours = plugin && pluginCopy(agent, dir, where);
+  if (ours) {
+    fs.mkdirSync(app, { recursive: true });
+    execFileSync("node", [path.join(ours.root, "skills/bootstrap-project/scripts/setup.mjs"), "--app", app]);
+  }
+  const theirs = (f) => fs.readFileSync(path.join(app, f), "utf8");
+  // What /bootstrap-project does with the plugin's AGENTS.md: every command filled in.
+  const filled = (text, all) =>
+    text.replace(/^- ([^:\n]+): `TODO`.*$/gm, (_, what) => `- ${what}: ${all[what] ?? "none"}`);
   const all = {
-    "AGENTS.md": agentsMd({ ...COMMANDS, ...commands }),
-    ".claude/settings.json": JSON.stringify({
-      permissions: { allow: ["Bash(npm test:*)", "Skill(build *)"] },
-    }),
+    "AGENTS.md": ours
+      ? filled(theirs("AGENTS.md"), { ...COMMANDS, ...commands })
+      : agentsMd({ ...COMMANDS, ...commands }),
+    ".claude/settings.json": ours // the plugin's: its skills have its name in front
+      ? null
+      : JSON.stringify({ permissions: { allow: ["Bash(npm test:*)", "Skill(build *)"] } }),
     // Codex's sandbox has no network, so its sessions install packages only with a rule that lets that out of it.
     ".codex/rules/project.rules":
       agent === "codex"
@@ -502,7 +535,7 @@ function project(t, agent, { commands = {}, files = {}, folder = "app", ...optio
             .join("")
         : null,
     [SPEC]: spec(options),
-    ".gitignore": "test-results/\n",
+    ".gitignore": `${ours ? theirs(".gitignore") : ""}test-results/\n`,
     ...files,
   };
   // Each check notes that it ran, and fails when a file with its name is there.
@@ -527,10 +560,14 @@ function project(t, agent, { commands = {}, files = {}, folder = "app", ...optio
   };
   for (const k of Object.keys(env))
     if (/^(CLAUDE|ANTHROPIC|CODEX|OPENAI|NODE_TEST_CONTEXT$)/.test(k)) delete env[k];
-  const run = (args = [SPEC], { plan = {}, cwd = app, detached = false, ...more } = {}) => {
+  /** `asIs` gives the script only `args`: without it, a test with codex says --agent codex. */
+  const run = (
+    args = [SPEC],
+    { plan = {}, cwd = app, detached = false, script = ours?.script ?? SCRIPT, asIs = false, ...more } = {},
+  ) => {
     const child = spawn(
       process.execPath,
-      [SCRIPT, ...args, ...(agent === "claude" ? [] : ["--agent", agent])],
+      [script, ...args, ...(agent === "claude" || asIs ? [] : ["--agent", agent])],
       {
         cwd,
         detached,
@@ -564,6 +601,7 @@ function project(t, agent, { commands = {}, files = {}, folder = "app", ...optio
     ran,
     runFiles: files_,
     agent,
+    plugin: ours,
   };
 }
 
@@ -2043,6 +2081,148 @@ const suite = (agent) => () => {
       const file = named.replace(/^.* in /, "");
       assert.equal(kept.includes(file), !what.includes("Git ignores"), `${kept}`);
     });
+
+  // --- in an app that a plugin set up ---
+  const IN_PLUGIN = codex ? "$callista:build" : "/callista:build";
+  const REVIEWER = codex ? "reviewer" : "callista:reviewer"; // Codex's is the app's own: setup gives it one
+  const reviewedBy = (subagent_type) => ({ reviewer: { subagent_type, status: "completed" } });
+  test("in an app that a plugin set up, the plugin's copy of the script builds with that plugin's skills", async (t) => {
+    const { run, state, plugin } = setup(t, { plugin: true });
+    const plan = {
+      // The Finder writes those where you look, also in a plugin.
+      1: {
+        ...reviewedBy(REVIEWER),
+        run: `echo 1 > m1.txt && touch '${plugin.root}/skills/.DS_Store' && ${COMMIT}`,
+      },
+      2: reviewedBy(REVIEWER),
+      review: reviewedBy(REVIEWER),
+    };
+    const r = await run([SPEC], { plan, asIs: true }); // the plugin's own agent, without --agent
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(
+      r.sessions.map((s) => s.prompt.split("\n")[0]),
+      [
+        `${IN_PLUGIN} ${SPEC} milestone 1`,
+        `${IN_PLUGIN} ${SPEC} milestone 2`,
+        r.sessions[2].prompt.split("\n")[0],
+      ],
+    );
+    assert.ok(r.sessions[2].prompt.includes(`Spawn the ${REVIEWER} subagent`), "the final review");
+    for (const s of r.sessions) {
+      assert.ok(toldTo(s.args).includes(`the ${REVIEWER} subagent has finished`) || s.n === "review");
+      if (codex) {
+        // Codex leaves out your own config.toml, where you turned the plugin on (seen in 0.180.0).
+        assert.equal(s.args[s.args.indexOf("--ignore-user-config")], "--ignore-user-config");
+        assert.equal(s.args[s.args.indexOf('plugins={"callista@callista"={enabled=true}}') - 1], "-c");
+      } else {
+        // Claude Code leaves out the plugins of your own settings, and loads this one for the session.
+        assert.equal(s.args[s.args.indexOf("--setting-sources") + 1], "project");
+        assert.equal(s.args[s.args.indexOf("--plugin-dir") + 1], plugin.root);
+      }
+    }
+    assert.deepEqual(
+      state().milestones.map((m) => m.status),
+      ["done", "done"],
+    );
+    assert.equal(state().agent, agent);
+  });
+
+  only("claude")(
+    "only the reviewer that the skills name counts, and the command to go on runs the same copy again",
+    async (t) => {
+      for (const [plugin, other] of [
+        [true, "reviewer"],
+        [false, "callista:reviewer"],
+      ]) {
+        const { run, state, plugin: copy } = setup(t, { plugin });
+        const r = await run([SPEC, "--repairs", "0"], { plan: { 1: reviewedBy(other) } });
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.deepEqual(state().milestones[0].problems, ["No reviewer finished in this session."], other);
+        if (copy)
+          assert.ok(
+            r.stdout.includes(`To go on from there: node ${copy.script} ${SPEC} --repairs 0`),
+            r.stdout,
+          );
+      }
+    },
+  );
+
+  test("the copy in one agent's plugin doesn't start the other agent's sessions", async (t) => {
+    const { run, git } = setup(t, { plugin: true });
+    const [other, mine] = codex ? ["claude", "Codex"] : ["codex", "Claude Code"];
+    const r = await run([SPEC, "--agent", other], { asIs: true });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(
+      r.stderr.startsWith(
+        `Not started. This copy of the script comes with Callista's plugin for ${mine}, and its sessions are ${mine}'s, with the skills of that plugin.`,
+      ),
+      r.stderr,
+    );
+    assert.equal(r.sessions.length, 0);
+    assert.equal(git("branch", "--list", BRANCH), "");
+  });
+
+  only("codex")(
+    "the Codex plugin's copy starts only from where Codex keeps the plugins it installed",
+    async (t) => {
+      // Codex's own is <marketplace>/<plugin>/<version> in that folder (seen in 0.180.0).
+      for (const where of [
+        "elsewhere",
+        `../callista/${VERSION}`,
+        `callista/${VERSION}`,
+        `more/callista/callista/${VERSION}`,
+      ]) {
+        const { run, git, plugin } = setup(t, { plugin: where });
+        const r = await run([SPEC]);
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.ok(r.stderr.includes(`Codex loads a plugin only from its own folder of plugins`), r.stderr);
+        assert.ok(r.stderr.includes(plugin.root), where);
+        assert.equal(r.sessions.length, 0);
+        assert.equal(git("branch", "--list", BRANCH), "");
+      }
+    },
+  );
+
+  test("a copy of the script that isn't in a plugin's skill uses the app's own skills, whatever is around it", async (t) => {
+    const { run, app } = setup(t);
+    // The folder three up from it would be a plugin's, if the copy were in skills/build-spec/scripts/.
+    const dir = path.dirname(app);
+    fs.mkdirSync(path.join(dir, ".claude-plugin"));
+    for (const f of [".claude-plugin/plugin.json", "plugin.json"])
+      fs.writeFileSync(path.join(dir, f), '{ "name": "callista" }');
+    const script = path.join(dir, "skills/other/scripts/build-spec.mjs");
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.copyFileSync(SCRIPT, script);
+    const r = await run([SPEC], { script });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.sessions[0].prompt, `${BUILD} ${SPEC} milestone 1`);
+    assert.ok(!r.sessions[0].args.some((a) => a === "--plugin-dir" || a.startsWith("plugins=")));
+  });
+
+  test("stops without a repair when a session changed the plugin whose skills it has", async (t) => {
+    for (const [what, change] of [
+      ["a skill", (root) => `echo more >> '${root}/skills/build/SKILL.md'`],
+      ["a new one", (root) => `mkdir '${root}/skills/x' && echo x > '${root}/skills/x/SKILL.md'`],
+      ["one that's gone", (root) => `rm '${root}/skills/debug/SKILL.md'`],
+      ["a link to nowhere", (root) => `ln -s nowhere '${root}/skills/link'`],
+    ]) {
+      const { run, state, git, plugin } = setup(t, { plugin: true });
+      const plan = {
+        1: { ...reviewedBy(REVIEWER), run: `echo 1 > m1.txt && ${change(plugin.root)} && ${COMMIT}` },
+      };
+      const r = await run([SPEC], { plan });
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.equal(r.sessions.length, 1, `${what}: no repair, and no next milestone`);
+      const [m] = state().milestones;
+      assert.equal(m.status, "failed");
+      assert.deepEqual(m.problems.length, 1, what);
+      assert.ok(
+        m.problems[0].startsWith(`It changed the Callista plugin in ${plugin.root}. `),
+        m.problems[0],
+      );
+      assert.equal(git("show", `${FAILED}:m1.txt`), "1", "its work is put aside");
+    }
+  });
 
   test("says what's still changed after it stopped for a guard", async (t) => {
     const local = "echo {} > .claude/settings.local.json";
