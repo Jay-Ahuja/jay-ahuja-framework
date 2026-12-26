@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Builds every milestone of an approved spec while nobody is watching.
 //
-//   node scripts/build-spec.mjs docs/specs/01-reading-list.md [--from <milestone>] [--model <name>] [--repairs 2]
-//     [--session-minutes 90] [--hours 8]
+//   node scripts/build-spec.mjs docs/specs/01-reading-list.md [--agent claude|codex] [--from <milestone>]
+//     [--model <name>] [--repairs 2] [--session-minutes 90] [--hours 8]
 //
-// It makes a branch, and starts a new Claude Code session for each milestone that runs /build. A session saying it's
+// It makes a branch, and starts a new Claude Code or Codex session for each milestone that runs /build. A session saying it's
 // done isn't enough: the script runs the checks itself, and looks at the commits and at the session's record. When
 // something is wrong, a new session gets to repair it, twice at most. After that the run stops. It stops at once when a
 // session needs a decision from you, or added a package that the spec doesn't approve. At your plan's usage limit it
@@ -24,7 +24,6 @@ import { pathToFileURL } from "node:url";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 
 const MINUTE = Number(process.env.BUILD_SPEC_MINUTE_MS ?? 60_000); // the tests make it shorter
-const AGENT = "claude";
 
 // --- what the script says, and how it stops ---
 let state; // the run, from the moment its branch exists
@@ -112,7 +111,7 @@ const split = (output) => output.split("\0").filter(Boolean);
 const files = (command, ...args) => split(gitOutput([command, "-z", ...args]));
 const usage = (why) => {
   console.error(
-    `${why}\nUsage: node scripts/build-spec.mjs <spec> [--from <milestone>] [--model <name>] [--repairs 2] [--session-minutes 90] [--hours 8]`,
+    `${why}\nUsage: node scripts/build-spec.mjs <spec> [--agent claude|codex] [--from <milestone>] [--model <name>] [--repairs 2] [--session-minutes 90] [--hours 8]`,
   );
   process.exit(2);
 };
@@ -124,6 +123,7 @@ try {
   ({ values: flags, positionals: given } = parseArgs({
     allowPositionals: true,
     options: {
+      agent: { type: "string" },
       model: { type: "string" },
       repairs: { type: "string", default: "2" },
       "session-minutes": { type: "string", default: "90" },
@@ -134,6 +134,8 @@ try {
 } catch (e) {
   usage(e.message);
 }
+if (flags.agent !== undefined && !["claude", "codex"].includes(flags.agent))
+  usage("--agent is claude or codex: the one whose sessions build the milestones.");
 if (!/^\d+$/.test(flags.repairs)) usage("--repairs needs a number, such as 2.");
 const repairs = Number(flags.repairs); // for each milestone
 const [sessionMinutes, hours] = ["session-minutes", "hours"].map((flag) => {
@@ -277,6 +279,9 @@ const env = { ...process.env };
 if (env.CLAUDECODE)
   for (const k of Object.keys(env))
     if (/^CLAUDE/.test(k) && !/^CLAUDE_(CONFIG_DIR|CODE_USE_\w+|CODE_OAUTH_TOKEN)$/.test(k)) delete env[k];
+// Codex gives its commands these, such as CODEX_SANDBOX and CODEX_THREAD_ID (seen in 0.180.0).
+if (env.CODEX_THREAD_ID)
+  for (const k of Object.keys(env)) if (/^CODEX_/.test(k) && !/^CODEX_(HOME|API_KEY)$/.test(k)) delete env[k];
 
 let child; // what's running now
 /**
@@ -539,29 +544,74 @@ This is a repair. An earlier session worked on this milestone, and it isn't done
   - ${m.problems.join("\n  - ")}
 
 Start with these. When a check fails, prove whether the app or the test is wrong before you change either, and never weaken, skip or remove a test to make it pass. Whatever you change needs the reviewer subagent again in this session, on everything since commit ${m.from}, and a commit. If nothing is wrong any more, change nothing: report "done", and say so.`;
+/** Codex wants every field of a structured answer (seen in 0.180.0), so one that doesn't apply comes back empty. */
+function strict(schema) {
+  if (schema.type === "array") return { ...schema, items: strict(schema.items) };
+  if (schema.type !== "object") return schema;
+  const properties = Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, strict(v)]));
+  return { ...schema, properties, required: Object.keys(properties) };
+}
+/** A TOML string is written as a JSON one, for what we put in one. */
+const toml = (text) => JSON.stringify(text);
+/** How each agent is started and signed in to, and where a line goes that allows a command. */
+const AGENTS = {
+  claude: {
+    name: "Claude Code",
+    build: "/build",
+    login: "claude auth login",
+    setup: "https://code.claude.com/docs/en/setup",
+    allowIn: 'to "allow" in .claude/settings.json',
+    // Edits are allowed, and what the project allows; everything else is refused. Your own settings aren't loaded,
+    // since they may allow more, but what they forbid is passed along. So is the project's allow list, which Claude
+    // Code ignores until you trust the folder.
+    args(prompt, m) {
+      const allow = allowed.concat(installs().map((command) => `Bash(${command})`));
+      return ["-p", prompt, "--append-system-prompt", rules(Boolean(m.number))]
+        .concat("--output-format", "stream-json", "--verbose")
+        .concat("--json-schema", JSON.stringify(m.number ? REPORT : FINDINGS))
+        .concat("--permission-mode", "acceptEdits", "--permission-prompts", "none")
+        .concat(allow.length ? ["--allowedTools", ...allow] : [])
+        .concat(forbidden.length ? ["--disallowedTools", ...forbidden] : []) // wins from --allowedTools (2.1.354)
+        .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
+        .concat(model ? ["--model", model] : []);
+    },
+  },
+  codex: {
+    name: "Codex",
+    build: "$build",
+    login: "codex login",
+    setup: "https://developers.openai.com/codex/cli",
+    allowIn: "to .codex/rules/project.rules",
+    // Its sandbox has no network, and writes only in this folder and the temporary one. What the project's rules allow
+    // runs outside it, and nobody is asked about the rest: that's refused. The folder is trusted, and its hooks run, for
+    // this session only. Your own config.toml isn't loaded, since it may allow more, but your own rules are: Codex has
+    // no way to leave them out, so a run doesn't start while they allow something. Not --ephemeral: then a subagent
+    // can't start (seen in 0.180.0), so the sessions are in Codex's history.
+    args(prompt, m) {
+      const schema = file("schemas", m.number ? "milestone.json" : "review.json");
+      fs.mkdirSync(path.dirname(schema), { recursive: true });
+      fs.writeFileSync(schema, JSON.stringify(strict(m.number ? REPORT : FINDINGS)));
+      return ["exec", "--json", "--sandbox", "workspace-write", "--approvals-reviewer", "user"]
+        .concat("--ignore-user-config", "--dangerously-bypass-hook-trust")
+        .concat("-c", `projects={${toml(fs.realpathSync(project))}={trust_level="trusted"}}`)
+        .concat("-c", `developer_instructions=${toml(rules(Boolean(m.number)))}`)
+        .concat("--output-schema", schema)
+        .concat(model ? ["--model", model] : [], "--", prompt);
+    },
+  },
+};
 async function session(m, at) {
   const log = file("logs", `${tag(m)}-try${m.tries}.jsonl`);
   const err = log.replace(/jsonl$/, "stderr.txt");
-  // Edits are allowed, and what the project allows; everything else is refused. Your own settings aren't loaded, since
-  // they may allow more, but what they forbid is passed along. So is the project's allow list, which Claude Code ignores
-  // until you trust the folder.
   const prompt = m.number
-    ? `/build ${spec} milestone ${m.number}${m.problems.length ? repair(m) : ""}`
+    ? `${agent.build} ${spec} milestone ${m.number}${m.problems.length ? repair(m) : ""}`
     : reviewPrompt(m);
-  const allow = allowed.concat(installs().map((command) => `Bash(${command})`));
-  const args = ["-p", prompt, "--append-system-prompt", rules(Boolean(m.number))]
-    .concat("--output-format", "stream-json", "--verbose")
-    .concat("--json-schema", JSON.stringify(m.number ? REPORT : FINDINGS))
-    .concat("--permission-mode", "acceptEdits", "--permission-prompts", "none")
-    .concat(allow.length ? ["--allowedTools", ...allow] : [])
-    .concat(forbidden.length ? ["--disallowedTools", ...forbidden] : []) // wins from --allowedTools (seen in 2.1.354)
-    .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
-    .concat(model ? ["--model", model] : []);
+  const args = agent.args(prompt, m);
   const since = Date.now();
   let told = 0; // minutes
   let size = 0;
   let quietSince = since;
-  const { late } = await start(AGENT, args, {
+  const { late } = await start(agentName, args, {
     out: log,
     err,
     minutes: sessionMinutes,
@@ -574,7 +624,7 @@ async function session(m, at) {
       // After its report, Claude Code keeps running for as long as a command it left in the background (seen in 2.1.354).
       const now = fs.statSync(log).size;
       if (now !== size) [size, quietSince] = [now, Date.now()];
-      else if (Date.now() - quietSince > MINUTE && readRecord(log).over) end();
+      else if (Date.now() - quietSince > MINUTE && readRecord(log, { only: "over" }).over) end();
     },
   });
   const record = readRecord(log);
@@ -590,7 +640,7 @@ const UNREVIEWED =
   "All of this work needs the reviewer subagent. If one had finished, what it found is lost with that session.";
 /** Waits until the usage limit is reset, if that's within the run's time. `resets` is in seconds, or unknown. */
 async function untilReset(at, resets) {
-  if (!resets) stop(`The usage limit is reached, and ${AGENT} didn't say when it resets.`);
+  if (!resets) stop(`The usage limit is reached, and ${agentName} didn't say when it resets.`);
   const goOn = Math.max(resets * 1000, Date.now()) + MINUTE; // the clocks may differ a bit
   if (goOn >= deadline)
     stop(
@@ -603,17 +653,25 @@ async function untilReset(at, resets) {
 }
 
 /**
- * What the record of a session shows. The shapes were seen in Claude Code 2.1.354 on 2026-12-25. For what ends a session
+ * What the record of a session shows, whichever agent's it is: a run may go on with another one. A Codex record begins
+ * with its thread. `only: "over"` is enough to tell whether it has ended, and `only: "used"` what it used.
+ */
+function readRecord(log, { only } = {}) {
+  const text = fs.readFileSync(log, "utf8");
+  return /^\{"type":"thread\.started"/m.test(text) ? readCodex(text, only) : readClaude(text);
+}
+/**
+ * What the record of a Claude Code session shows. The shapes were seen in 2.1.354 on 2026-12-25. For what ends a session
  * at a usage limit or with a sign-in that isn't valid any more, that was with a server of our own as the API.
  */
-function readRecord(log) {
-  const record = { reviewed: false };
+function readClaude(text) {
+  const record = { agent: "claude", reviewed: false };
   let failure; // what kind of error the last answer was, if it was one
   const reviewers = new Set();
   const denied = new Map(); // by the id of what the session wanted to do
   const reasons = new Map();
   const errors = new Map();
-  for (const line of fs.readFileSync(log, "utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     let e;
     try {
       e = JSON.parse(line);
@@ -657,6 +715,198 @@ function readRecord(log) {
   }
   record.refused = [...denied].map(([id, d]) => refusal(d, reasons.get(id), errors.get(id)));
   return record;
+}
+
+/** Where Codex keeps its sign-in, your own settings and rules, and its record of each thread. */
+const codexHome = () => env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
+/** The events in Codex's own record of a thread, or none when it can't be found. */
+function thread(id) {
+  if (!/^[\w-]+$/.test(id ?? "")) return [];
+  const [f] = fs.globSync(`sessions/*/*/*/rollout-*-${id}.jsonl`, {
+    cwd: codexHome(),
+  });
+  if (!f) return [];
+  return fs
+    .readFileSync(path.join(codexHome(), f), "utf8")
+    .split("\n")
+    .flatMap((line) => [parsed(line) ?? []].flat());
+}
+/** What the session answered in the shape it was given. What doesn't apply comes back empty, and is left out here. */
+function answer(text) {
+  const report = parsed(text ?? "");
+  if (!report || typeof report !== "object" || Array.isArray(report)) return undefined;
+  const tidy = (o) =>
+    Object.fromEntries(
+      Object.entries(o)
+        .filter(([, v]) => v !== "")
+        .map(([k, v]) => [
+          k,
+          Array.isArray(v) ? v.map((x) => (x && typeof x === "object" ? tidy(x) : x)) : v,
+        ]),
+    );
+  return tidy(report);
+}
+const LIMITED_INFO = {
+  usage_limit_exceeded: "rate_limit",
+  unauthorized: "authentication_failed",
+};
+/**
+ * What the record of a Codex session shows. The stream has what it did, its answer and what it used. What it ran on,
+ * why it ended, when a usage limit resets, which subagents it started and whether they finished, Codex keeps in a file
+ * of its own for each thread. All of this was seen in 0.180.0 on 2026-12-26: at a usage limit and with a sign-in that
+ * isn't valid any more, with a server of our own as the API.
+ */
+function readCodex(text, only) {
+  const record = { agent: "codex", reviewed: false, refused: [] };
+  let id;
+  let message; // the last thing it said, which is its answer at the end
+  let usage;
+  const spawned = [];
+  const asked = []; // commands that needed approval, which nobody gives
+  for (const line of text.split("\n")) {
+    const e = parsed(line);
+    if (!e) continue; // empty, or cut off when the session was ended
+    record.over = e.type === "turn.completed" || e.type === "turn.failed";
+    if (e.type === "thread.started") id = e.thread_id;
+    if (e.type === "turn.completed") usage = e.usage;
+    if (e.type === "turn.failed") record.error = e.error?.message;
+    const item = e.type === "item.completed" ? e.item : undefined;
+    if (item?.type === "agent_message") message = item.text;
+    if (item?.type === "collab_tool_call" && item.tool === "spawn_agent" && item.status === "completed")
+      spawned.push(...(item.receiver_thread_ids ?? []));
+    // It never ran, so it has no exit code.
+    if (item?.type === "command_execution" && item.status === "failed" && item.exit_code === null)
+      asked.push(item.command);
+  }
+  if (only === "over") return record;
+  if (record.over && !record.error) {
+    record.report = answer(message);
+    if (!record.report) record.error = message;
+  }
+  const own = thread(id);
+  const of = (events, type) => events.filter((e) => e.type === "event_msg" && e.payload?.type === type);
+  const ended = of(own, "task_complete").at(-1)?.payload;
+  record.model = own.find((e) => e.type === "turn_context")?.payload?.model;
+  record.ended = LIMITED_INFO[ended?.error?.codex_error_info];
+  const limits = of(own, "token_count").findLast((e) => e.payload.rate_limits)?.payload.rate_limits;
+  const reached = [limits?.primary, limits?.secondary].filter((w) => w?.used_percent >= 100);
+  if (reached.length) record.resets = Math.max(...reached.map((w) => w.resets_at)); // what's used up, resets last
+  // Its subagents' own threads say what they are, and whether they finished.
+  const subagents = spawned.map(thread);
+  record.reviewed = subagents.some(
+    (events) =>
+      events.find((e) => e.type === "session_meta")?.payload?.agent_role === "reviewer" &&
+      of(events, "task_complete").some((e) => !e.payload.error),
+  );
+  const theirs = (key) =>
+    subagents.reduce(
+      (sum, events) => sum + (of(events, "token_count").at(-1)?.payload.info?.total_token_usage?.[key] ?? 0),
+      0,
+    );
+  record.used = usage && {
+    ...(typeof ended?.duration_ms === "number" && {
+      minutes: ended.duration_ms / 60_000,
+    }),
+    in: (usage.input_tokens ?? 0) + theirs("input_tokens"), // with what came from the cache
+    out: (usage.output_tokens ?? 0) + theirs("output_tokens"),
+  };
+  if (only === "used") return record;
+  // A rule that forbids a command leaves it out of the stream: only its own record has it, in Rust's way of quoting.
+  const outputs = own.flatMap((e) =>
+    /_call_output$/.test(e.payload?.type ?? "") ? [e.payload.output].flat().map((o) => o?.text ?? o) : [],
+  );
+  const forbidden = outputs.flatMap((o) =>
+    [...String(o).matchAll(/Rejected\(\\"`([^`]+)` rejected: ([^]*?)\\"\)/g)].map(([, command, why]) =>
+      [command, why].map((s) => s.replace(/\\(.)/g, "$1").replace(/\\(.)/g, "$1")),
+    ),
+  );
+  record.refused = [
+    ...asked.map((command) => codexRefusal(command)),
+    ...forbidden.map(([command, why]) => codexRefusal(command, why)),
+  ];
+  return record;
+}
+
+/** What a word of shell stands for, without its quotes. */
+const unquote = (word) =>
+  [...word.matchAll(/'([^']*)'|"((?:\\[^]|[^"\\])*)"|\\?([^])/g)]
+    .map(([, single, double, plain]) => single ?? double?.replace(/\\([\\"$`\n])/g, "$1") ?? plain)
+    .join("");
+/** The words of a command, as its shell reads them. */
+const words = (command) =>
+  [...command.matchAll(/(?:'[^']*'|"(?:\\[^]|[^"\\])*"|\\[^]|[^\s'"\\])+/g)].map(([word]) => unquote(word));
+/** The words a command is run with. A backslash at the end of a line only joins it to the next one. */
+const argv = (command) => words(command.replace(/\\\n/g, ""));
+/** What Codex was asked to run: it writes a command as its shell with -lc and the command (seen in 0.180.0). */
+function unwrap(command) {
+  const [, script] = /^(?:\S*\/)?(?:ba|z)?sh -lc (\S[^]*)$/.exec(command) ?? [];
+  const parts = script ? words(script) : [];
+  return parts.length === 1 ? parts[0] : command;
+}
+/** The rules files that Codex loads for a session here: the project's, and your own. */
+const rulesFiles = () =>
+  [path.join(project, ".codex/rules"), path.join(codexHome(), "rules")].flatMap((dir) => {
+    try {
+      return fs
+        .readdirSync(dir)
+        .filter((f) => f.endsWith(".rules"))
+        .sort()
+        .map((f) => path.join(dir, f));
+    } catch {
+      return []; // there's no such folder
+    }
+  });
+/** What those rules say about a command: allow, prompt, forbidden, or nothing, as Codex itself works it out. */
+function ruleFor(command) {
+  const [rules, run] = [rulesFiles(), argv(command)];
+  if (!rules.length || !run.length) return undefined;
+  const r = quick(agentName, ["execpolicy", "check", ...rules.flatMap((f) => ["--rules", f]), "--", ...run], {
+    cwd: project,
+    env,
+  });
+  return parsed(r.stdout ?? "")?.decision;
+}
+/** The rule that lets exactly this command, and whatever follows it, run outside Codex's sandbox. */
+const ruleLine = (command) =>
+  `prefix_rule(pattern = [${argv(command).map(toml).join(", ")}], decision = "allow")`;
+/** Whether a line of shell is only commands with their words, which is all that Codex holds against its rules. */
+const plain = (command) =>
+  !/[<>$`(){}]|(^|[^&])&($|[^&])/.test(command.replace(/'[^']*'|"(?:\\[^$`]|[^"\\$`])*"|\\[^]/g, "w"));
+/**
+ * What a Codex session wasn't allowed to do, with the rules for .codex/rules/project.rules that would allow it. `forbids`
+ * is the reason of a rule that forbids it. What a rule asks about, nobody can answer, and a rule for it wouldn't help:
+ * the strictest one counts. A line of commands runs outside the sandbox when a rule allows each of them, and not with a
+ * redirect such as 2>&1 (seen in 0.180.0).
+ */
+function codexRefusal(command, forbids) {
+  const run = unwrap(command);
+  const told = (lines, why) => ({ command: run, lines, ...(why && { why }) });
+  if (forbids !== undefined) return told([], `No line allows this: a rule forbids it (${forbids})`);
+  const parts = pieces(run);
+  // A loop, or a command inside another one, only makes sense as a whole.
+  if (parts.some((c) => c.length > 200 || /<<(?!<)|^(do|then|done|fi|esac)\b|\$\(|`|\[\[/.test(c)))
+    return told([], "It's a whole script, so a rule for exactly this would never be of use again");
+  if (!plain(run))
+    return told(
+      [],
+      "No line can allow this as it's written: Codex lets commands out of its sandbox only without redirects such as 2>&1, variables or brackets",
+    );
+  const decisions = parts.map(ruleFor);
+  if (decisions.some((d) => d === "prompt" || d === "forbidden"))
+    return told([], "No line allows this: a rule in .codex/rules asks you first, or forbids it");
+  const needed = parts.filter((_, i) => decisions[i] !== "allow");
+  if (needed.some((c) => pieces(c).some(addsPackage)))
+    return told(
+      [],
+      'A package has to be under "Approved packages" in the spec, with a rule for its install command: a rule for this one would only end the next run.',
+    );
+  const lines = needed.map(ruleLine);
+  return told(
+    lines,
+    lines.length
+      ? "A rule allows every command that starts with these words, and runs it outside Codex's sandbox."
+      : "No line is sure to allow this: the rules allow every part of it already",
+  );
 }
 
 /** The commands in a line of shell as they're written, without what connects them. */
@@ -1178,6 +1428,13 @@ function outcome(r) {
   if (r.status !== "done") return "not done";
   return r.findings.length ? `${fixed} fixed, ${r.findings.length - fixed} left` : "nothing found";
 }
+/** A line that allows a command: one for the list in Claude Code's settings, or a rule of Codex's own. */
+const isRule = (line) => line.startsWith("prefix_rule(");
+const written = (line) => (isRule(line) ? line : JSON.stringify(line));
+const placeFor = (refused) => {
+  const lines = refused.flatMap((r) => r.lines);
+  return (lines.length ? AGENTS[lines.some(isRule) ? "codex" : "claude"] : agent).allowIn;
+};
 function summary() {
   const mark = (m) => ({ done: "✓", waiting: "·", "needs you": "?", skipped: "–" })[m.status] ?? "✗";
   for (const m of state.milestones) {
@@ -1191,10 +1448,10 @@ function summary() {
     if (refused?.length)
       console.log(
         [
-          `\nRefused in ${number ? `milestone ${number}` : "the final review"}. To allow one, add its line to "allow" in .claude/settings.json:`,
+          `\nRefused in ${number ? `milestone ${number}` : "the final review"}. To allow one, add its line ${placeFor(refused)}:`,
           ...refused.flatMap(({ command, lines, why }) => [
             `  ${short(command)}`,
-            ...lines.map((line) => `      ${quote(JSON.stringify(line))}`),
+            ...lines.map((line) => `      ${quote(written(line))}`),
             ...(why ? [`      ${quote(why, "      ")}`] : []),
           ]),
         ].join("\n"),
@@ -1316,7 +1573,7 @@ function entry(m) {
       ? `${sign(c.ok)} <strong>${html(c.name)}</strong>: ${c.ok ? "passed" : c.late ? `stopped after ${CHECK_MINUTES} minutes` : "failed"}, <code>${html(c.command)}</code>${c.ok ? "" : `. All of its output: <code>${html(c.out)}</code>`}`
       : `<span aria-hidden="true">–</span> <strong>${html(c.name)}</strong>: this project has none`;
   const refused = ({ command, lines, why }) =>
-    `<code>${html(command)}</code>${lines.length ? `<br>The line for "allow" in .claude/settings.json: ${lines.map((l) => `<code>${html(JSON.stringify(l))}</code>`).join(", ")}` : ""}${why ? `<br>${html(why)}` : ""}`;
+    `<code>${html(command)}</code>${lines.length ? `<br>${lines.some(isRule) ? "The rule for .codex/rules/project.rules" : 'The line for "allow" in .claude/settings.json'}: ${lines.map((l) => `<code>${html(written(l))}</code>`).join(", ")}` : ""}${why ? `<br>${html(why)}` : ""}`;
   const shot = (f) => {
     const src = ["screenshots", tag(m), ...f.split("/")].map(encodeURIComponent).join("/");
     const [, page, width] = /^(.*?)(?:-(\d+))?\.\w+$/.exec(f);
@@ -1350,23 +1607,45 @@ function spending(all) {
       const log = file("logs", `${tag(m)}-try${i + 1}.jsonl`);
       return {
         session: `${who(m)}, try ${i + 1}`,
-        used: fs.existsSync(log) ? readRecord(log).used : undefined,
+        ...(fs.existsSync(log) && readRecord(log, { only: "used" })),
       };
     }),
   );
   const sum = (key) => rows.reduce((total, { used }) => total + (used?.[key] ?? 0), 0);
+  const some = (key) => rows.some(({ used }) => typeof used?.[key] === "number");
+  const known = (value, as) => (typeof value === "number" ? as(value) : "not known");
   const cells = ({ minutes, in: tokensIn, out, cost }) =>
-    [`${Math.round(minutes * 10) / 10} min`, count.format(tokensIn), count.format(out), `$${cost.toFixed(2)}`]
+    [
+      known(minutes, (n) => `${Math.round(n * 10) / 10} min`),
+      count.format(tokensIn),
+      count.format(out),
+      known(cost, (n) => `$${n.toFixed(2)}`),
+    ]
       .map((cell) => `<td>${cell}</td>`)
       .join("");
   const row = ({ session, used }) =>
     `<tr><td>${html(session)}</td>${used ? cells(used) : `<td colspan="4">Not known: its record doesn't say.</td>`}</tr>`;
-  const total = { minutes: sum("minutes"), in: sum("in"), out: sum("out"), cost: sum("cost") };
-  return `<p>Model: <code>${html(state.model ?? "not known")}</code>. ${state.stopped === null ? `The run took ${state.minutes} minutes` : `The run has taken ${state.minutes} minutes so far`}. What each session used, as ${AGENT} says it did. Its cost is at the API's list prices, also when you pay for a subscription:</p>
+  const total = {
+    ...(some("minutes") && { minutes: sum("minutes") }),
+    ...{ in: sum("in"), out: sum("out") },
+    ...(some("cost") && { cost: sum("cost") }),
+  };
+  // A cost is all of it only when every session said what it cost. When none did, there's no cost to add up.
+  const whole =
+    rows.every(({ used }) => typeof used?.minutes === "number") &&
+    (rows.every(({ used }) => typeof used.cost === "number") || !some("cost"));
+  // Claude Code says what a session cost, at list prices. Codex doesn't say (seen in 0.180.0).
+  const by = new Set(rows.map((r) => r.agent));
+  const about = [
+    by.has("claude") &&
+      "Claude Code's cost is at the API's list prices, also when you pay for a subscription.",
+    by.has("codex") && "Codex doesn't say what a session costs.",
+  ].filter(Boolean);
+  return `<p>Model: <code>${html(state.model ?? "not known")}</code>. ${state.stopped === null ? `The run took ${state.minutes} minutes` : `The run has taken ${state.minutes} minutes so far`}. What each session used, as its agent says it did.${about.map((a) => ` ${a}`).join("")}</p>
 <div class="table"><table>
 <tr><th scope="col">Session</th><th scope="col">Time</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost</th></tr>
 ${rows.map(row).join("\n")}
-<tr><td>${rows.every(({ used }) => used) ? "All of it" : "All that's known"}</td>${cells(total)}</tr>
+<tr><td>${whole ? "All of it" : "All that's known"}</td>${cells(total)}</tr>
 </table></div>`;
 }
 /** The commands to go on, and to look at what the run did. */
@@ -1527,7 +1806,7 @@ async function finalReview() {
     r.to = git("rev-parse", "HEAD");
     decided(r);
     if (record.ended === "authentication_failed")
-      stop(`${AGENT} isn't signed in any more. Run: claude auth login\n    ${record.error}`);
+      stop(`${agentName} isn't signed in any more. Run: ${agent.login}\n    ${record.error}`);
     if (record.ended !== "rate_limit" || offLimits(r).length) break;
     r.problems = [LIMITED, UNREVIEWED]; // it had no report, so its review doesn't count
     await untilReset(at, record.resets);
@@ -1590,6 +1869,46 @@ function yourSettings() {
   };
 }
 
+/** The model you normally use in Codex, from your own config.toml, which sessions don't load. Not a profile's. */
+function yourCodexModel() {
+  const f = path.join(codexHome(), "config.toml");
+  if (!fs.existsSync(f)) return undefined;
+  const top = fs.readFileSync(f, "utf8").split(/^\s*\[/m)[0]; // before the first table
+  return /^\s*model\s*=\s*["']([^"'\n]+)["']/m.exec(top)?.[1];
+}
+/** The calls to prefix_rule in a rules file, without what's in its comments. */
+function ruleCalls(text) {
+  const found = [];
+  let [depth, start, open] = [0, -1, ""];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (open) {
+      if (c === "\\") i++;
+      else if (c === open) open = "";
+    } else if (c === '"' || c === "'") open = c;
+    else if (c === "#") i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+    else if (depth === 0 && /^prefix_rule\s*\(/.test(text.slice(i, i + 40)) && !/\w/.test(text[i - 1] ?? ""))
+      start = i;
+    else if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c) && --depth === 0 && start >= 0) {
+      found.push(text.slice(start, i + 1));
+      start = -1;
+    }
+  }
+  return found;
+}
+/** Your own Codex rules that allow a command. A rule allows unless it says otherwise (seen in 0.180.0). */
+function yourAllowingRules() {
+  const yours = path.join(codexHome(), "rules") + path.sep;
+  return rulesFiles()
+    .filter((f) => f.startsWith(yours))
+    .flatMap((f) =>
+      ruleCalls(fs.readFileSync(f, "utf8"))
+        .filter((call) => !/\bdecision\s*=\s*["'](prompt|forbidden)["']/.test(call))
+        .map((call) => `${f}: ${short(call, 200)}`),
+    );
+}
+
 // Start conditions. Nothing in the project changes until all of them hold.
 
 // Or it would end itself, with everything else that has the variable.
@@ -1631,6 +1950,9 @@ end(); // what an earlier run left when nobody was there to end it
 // This run, when it was started before and stopped, or was cut off. Then it goes on where it was.
 const earlier = fs.existsSync(file("state.json")) ? readJson(file("state.json")) : undefined;
 used = earlier?.minutes ?? 0;
+// A run goes on with the agent it had, unless you say otherwise.
+const agentName = flags.agent ?? earlier?.agent ?? "claude";
+const agent = AGENTS[agentName];
 const startOver = (what) =>
   `${what}, delete ${git("branch", "--list", branch) ? `the branch ${branch} and ` : ""}the folder ${folder}.${
     fs.existsSync(file("left"))
@@ -1736,27 +2058,49 @@ if (overlooked.length)
     `Git was told to overlook changes in ${some(overlooked)}, so a run could overwrite yours. Undo that first, with git update-index --no-assume-unchanged <file>`,
   );
 const commands = readCommands();
-const allowed = readJson(path.join(project, ".claude/settings.json")).permissions?.allow ?? [];
-const { forbidden, ...usual } = yourSettings();
+const claude = agentName === "claude";
+const allowed = claude
+  ? (readJson(path.join(project, ".claude/settings.json")).permissions?.allow ?? [])
+  : [];
+const { forbidden, ...usual } = claude ? yourSettings() : { forbidden: [], model: yourCodexModel() };
 const model = flags.model ?? usual.model;
 if (!earlier && git("branch", "--list", branch))
   stop(
     `The branch ${branch} already exists, and this script doesn't know what's on it. Rename or delete it.`,
   );
-const ask = (...args) => spawnSync(AGENT, args, { cwd: project, env, encoding: "utf8" });
-if (ask("--version").status !== 0)
-  stop(`${AGENT} isn't installed, or doesn't start. See https://code.claude.com/docs/en/setup`);
-const signIn = ask("auth", "status");
+const ask = (...args) => spawnSync(agentName, args, { cwd: project, env, encoding: "utf8" });
+if (ask("--version").status !== 0) stop(`${agentName} isn't installed, or doesn't start. See ${agent.setup}`);
+const signIn = ask(...(claude ? ["auth", "status"] : ["login", "status"]));
 /** When the sign-in ends at the latest, if it says so. Claude Code says you're signed in after that too (2.1.354). */
 let signInEnds;
 try {
   signInEnds = Date.parse(JSON.parse(signIn.stdout).loginExpiresAt);
-} catch {} // an older version, with another way of saying it
-if (signIn.status !== 0 || signInEnds <= Date.now()) stop(`${AGENT} isn't signed in. Run: claude auth login`);
+} catch {} // an older version, with another way of saying it, or Codex, which doesn't say
+if (signIn.status !== 0 || signInEnds <= Date.now())
+  stop(`${agentName} isn't signed in. Run: ${agent.login}`);
 if (signInEnds - 3 * 24 * 60 * 60_000 < deadline)
   say(
-    `warning: your sign-in may end during this run, on ${moment(signInEnds)} at the latest. To be sure, stop this and run: claude auth login`,
+    `warning: your sign-in may end during this run, on ${moment(signInEnds)} at the latest. To be sure, stop this and run: ${agent.login}`,
   );
+if (!claude) {
+  // Then nobody can tell what it forbids, or what it allows.
+  for (const f of rulesFiles()) {
+    const r = quick(agentName, ["execpolicy", "check", "--rules", f, "--", "true"], { cwd: project, env });
+    if (r.status !== 0) stop(`Codex can't read the rules in ${f}:\n    ${quote(r.stderr || r.stdout || "")}`);
+  }
+  // Codex loads these too, and has no way to leave out what they allow (seen in 0.180.0).
+  const yours = yourAllowingRules();
+  if (yours.length)
+    stop(
+      `Your own Codex rules allow commands, and every session would get them, outside Codex's sandbox. A session may only do what this project allows, so move these out of ${path.join(codexHome(), "rules")} until the run is over:\n  ${yours.join("\n  ")}`,
+    );
+  // Its sandbox has no network. Only a rule lets an install out of it, and a session may not add one.
+  const blocked = installs().filter((command) => ruleFor(command) !== "allow");
+  if (blocked.length)
+    stop(
+      `Codex can install an approved package only when a rule lets its command out of the sandbox, which has no network. Add these to .codex/rules/project.rules, and commit them. A rule that asks first or forbids one of them wins, so take that out too:\n  ${blocked.map(ruleLine).join("\n  ")}`,
+    );
+}
 
 say("checking that everything passes before the run");
 const before = failures(await runChecks("start"));
@@ -1777,8 +2121,9 @@ if (!earlier)
     failed = e.message; // the branch is there: a hook of yours failed after that
   }
 state = {
-  ...{ spec, branch, from, agent: AGENT, model: null, ignored: [...known] },
+  ...{ spec, branch, from, agent: agentName, model: null, ignored: [...known] },
   ...earlier,
+  agent: agentName,
   stopped: "it was cut off", // what's true if nothing gets to write the real reason
   milestones: list.map((m, i) => {
     const was = earlier?.milestones[i];
@@ -1832,7 +2177,7 @@ for (const m of state.milestones) {
       break;
     }
     if (record.ended === "authentication_failed")
-      stop(`${AGENT} isn't signed in any more. Run: claude auth login\n    ${record.error}`);
+      stop(`${agentName} isn't signed in any more. Run: ${agent.login}\n    ${record.error}`);
     limited = record.ended === "rate_limit";
     if (limited) {
       const kept = m.problems.filter((p) => ![LIMITED, UNREVIEWED].includes(p));

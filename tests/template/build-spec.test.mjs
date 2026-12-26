@@ -88,6 +88,296 @@ if (plan.goesOn) emit({ type: "assistant", message: { content: [] } });
 if (plan.goesOn || !(plan.report || plan.hangs)) process.exitCode = 1;
 `;
 
+/**
+ * The stand-in for codex, which runs as a program of its own: it does what the test tells it to, as the one for claude
+ * does. Its shapes are a real session's, seen in codex-cli 0.180.0 on 2026-12-26. `login status` says you're signed in,
+ * and exits 0, also when the sign-in doesn't work any more, and exits 1 when you never signed in. The stream has its
+ * thread, each command with its exit code (none when it needed approval, which nobody gives), a subagent it started with
+ * that one's thread, its last message (the answer, in the shape it was given, with every field), and what the turn used.
+ * A turn that fails has an `error` and a `turn.failed`, and a schema without every field in `required` fails like that.
+ * Codex's own record of each thread, under CODEX_HOME/sessions, has the model, the usage limits with their reset in
+ * seconds, how the turn ended (`codex_error_info`), and a command that a rule forbade, which isn't in the stream at all.
+ * A subagent's own record begins with what it is (`agent_role`), then the history of the thread that started it, and has
+ * a `task_complete` when it's finished. At a usage limit and with a sign-in that isn't valid any more, that was seen with
+ * a server of our own as the API. `execpolicy check` says which rule decides about a command: the strictest of those that
+ * match its first words, where a rule without a decision allows.
+ */
+function codexStandIn() {
+  const fs = require("fs");
+  const path = require("path");
+  const { execSync, spawn, spawnSync } = require("child_process");
+  const { randomUUID } = require("crypto");
+  const args = process.argv.slice(2);
+  if (args[0] === "--version") {
+    console.log("codex-cli 0.180.0");
+    process.exit(0);
+  }
+  if (args[0] === "login") {
+    console.log(process.env.SIGNED_OUT ? "Not logged in" : "Logged in using ChatGPT");
+    process.exit(process.env.SIGNED_OUT ? 1 : 0);
+  }
+  if (args[0] === "execpolicy") {
+    const rules = [];
+    let i = 2;
+    for (; args[i] === "--rules"; i += 2) {
+      const text = fs.readFileSync(args[i + 1], "utf8").replace(/#.*$/gm, "");
+      const RULE = /prefix_rule\(\s*pattern\s*=\s*(\[(?:[^[\]]|\[[^[\]]*\])*\])((?:"[^"]*"|[^)"])*)\)/g;
+      if (text.replace(RULE, "").trim()) {
+        console.error(`Error: failed to parse policy at ${args[i + 1]}\n\nCaused by:\n    starlark error`);
+        process.exit(1);
+      }
+      for (const [, pattern, rest] of text.matchAll(RULE))
+        rules.push({
+          pattern: JSON.parse(pattern),
+          decision: /decision\s*=\s*"(\w+)"/.exec(rest)?.[1] ?? "allow",
+        });
+    }
+    const command = args.slice(args[i] === "--" ? i + 1 : i);
+    const matched = rules.filter(
+      (r) => r.pattern.length <= command.length && r.pattern.every((p, k) => [p].flat().includes(command[k])),
+    );
+    const order = ["allow", "prompt", "forbidden"];
+    const [decision] = matched.map((r) => r.decision).sort((a, b) => order.indexOf(b) - order.indexOf(a));
+    console.log(JSON.stringify({ matchedRules: matched, ...(decision && { decision }) }));
+    process.exit(0);
+  }
+  const prompt = args.at(-1);
+  const review = !prompt.startsWith("$build ");
+  const n = review ? "review" : prompt.match(/milestone (\d+)/)[1];
+  const tries = fs.existsSync(process.env.SEEN)
+    ? fs
+        .readFileSync(process.env.SEEN, "utf8")
+        .split("\n")
+        .filter((l) => l && JSON.parse(l).n === n).length
+    : 0;
+  const planned = JSON.parse(process.env.PLAN ?? "{}")[n];
+  const plan = {
+    run: review ? "true" : `echo ${n} >> m${n}.txt && git add -A && git commit -qm "feat: milestone ${n}"`,
+    report: review
+      ? { summary: "It fits together.", findings: [] }
+      : { status: "done", summary: "Built it." },
+    reviewer: { subagent_type: "reviewer", status: "completed" },
+    used: {
+      duration_ms: 1390,
+      usage: {
+        input_tokens: 2,
+        cache_creation_input_tokens: 20145,
+        cache_read_input_tokens: 0,
+        output_tokens: 143,
+      },
+    },
+    ...(Array.isArray(planned) ? planned[Math.min(tries, planned.length - 1)] : planned),
+  };
+  const seen = (more) =>
+    fs.appendFileSync(
+      process.env.SEEN,
+      JSON.stringify({
+        n,
+        pid: process.pid,
+        args,
+        prompt,
+        cwd: process.cwd(),
+        env: Object.keys(process.env),
+        ...more,
+      }) + "\n",
+    );
+  const events = args[0] === "exec" && args.includes("--json"); // like the real one: no events without it
+  const emit = (e) => events && console.log(JSON.stringify(e));
+  let items = 0;
+  const done = (item) => emit({ type: "item.completed", item: { id: `item_${items++}`, ...item } });
+  const sessions = path.join(
+    process.env.CODEX_HOME || path.join(process.env.HOME, ".codex"),
+    "sessions/2026/12/26",
+  );
+  const record = (thread, ...lines) => {
+    fs.mkdirSync(sessions, { recursive: true });
+    const f = path.join(sessions, `rollout-2026-12-26T00-00-00-${thread}.jsonl`);
+    fs.appendFileSync(f, lines.map((l) => JSON.stringify(l) + "\n").join(""));
+  };
+  const said = (payload) => ({ type: "event_msg", payload });
+  const id = randomUUID();
+  const model = args.includes("--model") ? args[args.indexOf("--model") + 1] : "gpt-6.3-astra";
+  record(
+    id,
+    { type: "session_meta", payload: { id, source: "exec" } },
+    { type: "turn_context", payload: { model } },
+  );
+  emit({ type: "thread.started", thread_id: id });
+  emit({ type: "turn.started" });
+  execSync(plan.run, { stdio: "ignore" });
+  // Commands that leave something running after they've ended, each in a process group of its own.
+  for (const command of plan.leaves ?? [])
+    spawnSync("sh", ["-c", command], { detached: true, stdio: "ignore" });
+  const limits = (used_percent, resets_at) =>
+    record(
+      id,
+      said({
+        type: "token_count",
+        rate_limits: { primary: { used_percent, resets_at }, secondary: null },
+      }),
+    );
+  limits(12, 1);
+  if (plan.reviewer) {
+    const child = randomUUID();
+    const started = {
+      type: "collab_tool_call",
+      tool: "spawn_agent",
+      sender_thread_id: id,
+      receiver_thread_ids: [child],
+    };
+    emit({
+      type: "item.started",
+      item: { id: `item_${items}`, ...started, status: "in_progress" },
+    });
+    done({ ...started, status: "completed" });
+    const finished = [
+      said({
+        type: "token_count",
+        info: { total_token_usage: { input_tokens: 1000, output_tokens: 5 } },
+      }),
+      said({ type: "task_complete", last_agent_message: "Nothing to fix." }),
+    ];
+    const meta = {
+      id: child,
+      agent_role: plan.reviewer.subagent_type,
+      thread_source: "subagent",
+    };
+    record(child, { type: "session_meta", payload: meta }, { type: "session_meta", payload: { id } }); // and its history
+    if (plan.reviewer.status === "completed") record(child, ...finished);
+    done({
+      type: "collab_tool_call",
+      tool: "wait",
+      sender_thread_id: id,
+      receiver_thread_ids: [],
+      status: "completed",
+    });
+  }
+  // A command that needed approval never ran. What a rule forbids is only in Codex's own record, quoted in Rust's way.
+  for (const { input, forbids, raw } of plan.refused ?? []) {
+    const command = raw ? input.command : `/bin/zsh -lc '${input.command.replaceAll("'", "'\\''")}'`;
+    if (forbids === undefined)
+      done({
+        type: "command_execution",
+        command,
+        aggregated_output: "",
+        exit_code: null,
+        status: "failed",
+      });
+    else {
+      const message = JSON.stringify(`Rejected(${JSON.stringify(`\`${command}\` rejected: ${forbids}`)})`);
+      const text = `Script error:\nexec_command failed: CreateProcess { message: ${message} }`;
+      record(id, {
+        type: "response_item",
+        payload: { type: "custom_tool_call_output", output: [{ text }] },
+      });
+    }
+  }
+  done({
+    type: "command_execution",
+    command: "/bin/zsh -lc 'npm test'",
+    aggregated_output: "ok\n",
+    exit_code: 0,
+    status: "completed",
+  });
+  for (const e of plan.odd ?? []) emit(e);
+  if (plan.stderr) console.error(plan.stderr);
+  const server = plan.background ? spawn("sleep", ["60"], { detached: true, stdio: "ignore" }).pid : null;
+  seen({
+    server,
+    at: Date.now(),
+    mark: process.env.BUILD_SPEC_RUN,
+    group: Number(execSync("ps -o pgid= -p " + process.pid)),
+  });
+  const fails = (text, info) => {
+    emit({ type: "error", message: text });
+    record(
+      id,
+      said({
+        type: "task_complete",
+        last_agent_message: null,
+        error: { message: text, codex_error_info: info },
+      }),
+    );
+    emit({ type: "turn.failed", error: { message: text } });
+    process.exitCode = 1;
+  };
+  // The answer, in the shape that --output-schema asks for: every field is there, and one that doesn't apply is empty.
+  const at = args.indexOf("--output-schema");
+  const schema = at >= 0 ? JSON.parse(fs.readFileSync(args[at + 1], "utf8")) : undefined;
+  const strict = (s) =>
+    s.type === "array"
+      ? strict(s.items)
+      : s.type !== "object" ||
+        (Object.keys(s.properties).every((k) => s.required?.includes(k)) &&
+          Object.values(s.properties).every(strict));
+  const fill = (value, s) =>
+    s.type === "array"
+      ? (value ?? []).map((v) => fill(v, s.items))
+      : s.type === "object"
+        ? Object.fromEntries(Object.entries(s.properties).map(([k, p]) => [k, fill(value?.[k], p)]))
+        : (value ?? { string: "", boolean: false }[s.type]);
+  const u = plan.used ?? {};
+  const usage = u.usage && {
+    input_tokens:
+      (u.usage.input_tokens ?? 0) +
+      (u.usage.cache_creation_input_tokens ?? 0) +
+      (u.usage.cache_read_input_tokens ?? 0),
+    cached_input_tokens: u.usage.cache_read_input_tokens ?? 0,
+    output_tokens: u.usage.output_tokens ?? 0,
+  };
+  const finish = (r) => {
+    if (schema && !strict(schema))
+      return fails(
+        '{"type":"error","error":{"message":"Invalid schema for response_format \'codex_output_schema\'","code":"invalid_json_schema"},"status":400}',
+      );
+    done({
+      type: "agent_message",
+      text: plan.says ?? (schema ? JSON.stringify(fill(r, schema)) : (r.summary ?? "")),
+      phase: "final_answer",
+    });
+    record(
+      id,
+      said({
+        type: "task_complete",
+        last_agent_message: "…",
+        ...(u.duration_ms !== undefined && { duration_ms: u.duration_ms }),
+      }),
+    );
+    emit({ type: "turn.completed", ...(usage && { usage }) });
+  };
+  if (plan.hangs) setTimeout(() => {}, 60000);
+  else if (plan.changesItsMind) {
+    finish(plan.report);
+    setTimeout(
+      () =>
+        done({
+          type: "agent_message",
+          text: "Wait, the tests in the background failed.",
+          phase: "commentary",
+        }),
+      400,
+    );
+    setTimeout(() => finish({ status: "not done", summary: "The background tests failed." }), 3400);
+  } else if (plan.fails) {
+    const [error, status, text] = plan.fails;
+    if (plan.resetsIn !== undefined) limits(100, Math.ceil(Date.now() / 1000 + plan.resetsIn));
+    const info = {
+      rate_limit: "usage_limit_exceeded",
+      authentication_failed: "unauthorized",
+    }[error];
+    fails(text, info ?? { http_connection_failed: { http_status_code: status } });
+  } else if (plan.report) finish(plan.report);
+  if (plan.goesOn)
+    done({
+      type: "agent_message",
+      text: "One more thing.",
+      phase: "commentary",
+    });
+  if (plan.goesOn || !(plan.report || plan.hangs)) process.exitCode = 1;
+}
+const CODEX_STAND_IN = `#!/usr/bin/env node\n(${codexStandIn})();\n`;
+const STAND_INS = { claude: STAND_IN, codex: CODEX_STAND_IN };
+
 const COMMANDS = {
   Install: "`npm ci`",
   "Dev server": "`npm run dev` (URL: http://localhost:3000)",
@@ -133,7 +423,8 @@ None.
 ${questions}
 `;
 
-function setup(t, { commands = {}, files = {}, folder = "app", ...options } = {}) {
+/** A project with a spec, and a stand-in for the agent. Every test runs once with each agent. */
+function project(t, agent, { commands = {}, files = {}, folder = "app", ...options } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "build-spec-")));
   t.after(() => {
     // When a test fails, what it left running (ORPHANS) may still be there. By then the number may be someone else's.
@@ -155,6 +446,13 @@ function setup(t, { commands = {}, files = {}, folder = "app", ...options } = {}
     ".claude/settings.json": JSON.stringify({
       permissions: { allow: ["Bash(npm test:*)", "Skill(build *)"] },
     }),
+    // Codex's sandbox has no network, so its sessions install packages only with a rule that lets that out of it.
+    ".codex/rules/project.rules":
+      agent === "codex"
+        ? ["npm install", "pnpm add", "yarn add", "bun add"]
+            .map((c) => `prefix_rule(pattern = ${JSON.stringify(c.split(" "))}, decision = "allow")\n`)
+            .join("")
+        : null,
     [SPEC]: spec(options),
     ".gitignore": "test-results/\n",
     ...files,
@@ -171,7 +469,7 @@ function setup(t, { commands = {}, files = {}, folder = "app", ...options } = {}
   git("commit", "-qm", "base");
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "claude"), STAND_IN, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, agent), STAND_INS[agent], { mode: 0o755 });
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
@@ -179,16 +477,21 @@ function setup(t, { commands = {}, files = {}, folder = "app", ...options } = {}
     SEEN: path.join(dir, "seen.jsonl"),
     BUILD_SPEC_MINUTE_MS: "600", // a minute takes 0.6 seconds here
   };
-  for (const k of Object.keys(env)) if (/^(CLAUDE|ANTHROPIC|NODE_TEST_CONTEXT$)/.test(k)) delete env[k];
+  for (const k of Object.keys(env))
+    if (/^(CLAUDE|ANTHROPIC|CODEX|OPENAI|NODE_TEST_CONTEXT$)/.test(k)) delete env[k];
   const run = (args = [SPEC], { plan = {}, cwd = app, detached = false, ...more } = {}) => {
-    const child = spawn(process.execPath, [SCRIPT, ...args], {
-      cwd,
-      detached,
-      env: { ...env, PLAN: JSON.stringify(plan), ...more },
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000,
-      killSignal: "SIGKILL", // one that's stuck wouldn't hear another
-    });
+    const child = spawn(
+      process.execPath,
+      [SCRIPT, ...args, ...(agent === "claude" ? [] : ["--agent", agent])],
+      {
+        cwd,
+        detached,
+        env: { ...env, PLAN: JSON.stringify(plan), ...more },
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 60_000,
+        killSignal: "SIGKILL", // one that's stuck wouldn't hear another
+      },
+    );
     const r = { stdout: "", stderr: "" };
     for (const k of ["stdout", "stderr"]) child[k].setEncoding("utf8").on("data", (text) => (r[k] += text));
     const ended = new Promise((resolve) =>
@@ -201,7 +504,19 @@ function setup(t, { commands = {}, files = {}, folder = "app", ...options } = {}
   const files_ = path.join(app, ".git/build-spec/01-reading-list");
   const state = () => JSON.parse(fs.readFileSync(path.join(files_, "state.json"), "utf8"));
   const ran = () => lines(path.join(app, "test-results/ran"));
-  return { app, bin, env, git, write, run, sessions, state, ran, runFiles: files_ };
+  return {
+    app,
+    bin,
+    env,
+    git,
+    write,
+    run,
+    sessions,
+    state,
+    ran,
+    runFiles: files_,
+    agent,
+  };
 }
 
 /** Waits for something to happen, but never for long: a test that hangs says less than one that fails. */
@@ -213,9 +528,30 @@ async function until(ready) {
   throw new Error(`still not so after 50 seconds: ${ready}`);
 }
 
-// As many at once as there are cores. With all of them at once, each test takes over a minute on a busy computer, and
-// the time limit in setup() then ends runs that a test still needs.
-describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, () => {
+const suite = (agent) => () => {
+  const setup = (t, options) => project(t, agent, options);
+  const codex = agent === "codex";
+  /** A test that's about one agent only. */
+  const only = (who) => (who === agent ? test : () => {});
+  const BUILD = codex ? "$build" : "/build";
+  const LOGIN = codex ? "codex login" : "claude auth login";
+  const MODEL = codex ? "gpt-6.3-astra" : "claude-sonnet-5-6";
+  /** What a session is told besides its prompt: the rules of an unattended run. Codex gets them as a TOML string. */
+  const toldTo = (args) =>
+    codex
+      ? JSON.parse(
+          args.find((a) => a.startsWith("developer_instructions=")).slice("developer_instructions=".length),
+        )
+      : args[args.indexOf("--append-system-prompt") + 1];
+  /** The shape its report has to have. Codex's is in a file. */
+  const schemaOf = (args) =>
+    JSON.parse(
+      codex
+        ? fs.readFileSync(args[args.indexOf("--output-schema") + 1], "utf8")
+        : args[args.indexOf("--json-schema") + 1],
+    );
+  /** What a report needs. Codex needs every field (seen in 0.180.0): one that doesn't apply comes back empty. */
+  const needs = (schema, ...fields) => (codex ? Object.keys(schema.properties) : fields);
   test("builds each milestone in a session of its own, in order, on a new branch", async (t) => {
     const { app, git, run, state, ran, runFiles } = setup(t);
     const base = git("rev-parse", "HEAD");
@@ -224,7 +560,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
     assert.deepEqual(
       r.sessions.slice(0, 2).map((s) => s.prompt),
-      [`/build ${SPEC} milestone 1`, `/build ${SPEC} milestone 2`],
+      [`${BUILD} ${SPEC} milestone 1`, `${BUILD} ${SPEC} milestone 2`],
     );
     assert.equal(r.sessions[2].n, "review", "and then one for the whole branch");
     assert.equal(r.sessions.length, 3);
@@ -254,8 +590,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       spec: SPEC,
       branch: BRANCH,
       from: base,
-      agent: "claude",
-      model: "claude-sonnet-5-6",
+      agent,
+      model: MODEL,
       ignored: ["test-results/"],
       stopped: null,
     });
@@ -315,7 +651,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       findings: [],
       screenshots: [],
     });
-    assert.match(fs.readFileSync(path.join(runFiles, "logs/m2-try1.jsonl"), "utf8"), /"structured_output"/);
+    const answer = codex ? /"phase":"final_answer"/ : /"structured_output"/;
+    assert.match(fs.readFileSync(path.join(runFiles, "logs/m2-try1.jsonl"), "utf8"), answer);
 
     assert.match(r.stdout, /^\d\d:\d\d  milestone 1 of 2: building "Search" \(try 1\)$/m);
     assert.match(r.stdout, /^\d\d:\d\d  milestone 1 of 2: checks passed, starting milestone 2$/m);
@@ -323,32 +660,84 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.ok(r.stdout.includes(BRANCH));
   });
 
-  test("a session may edit files and use the project's allow list, and nobody is asked for more", async (t) => {
-    const { run } = setup(t);
-    const [{ args, env, pid, group }] = (
-      await run([SPEC], {
-        CLAUDECODE: "1",
-        CLAUDE_CODE_SESSION_ID: "x",
-        CLAUDE_CONFIG_DIR: "/nowhere",
-        CLAUDE_CODE_USE_BEDROCK: "1",
-      })
-    ).sessions;
-    const after = (flag, count = 1) => args.slice(args.indexOf(flag) + 1, args.indexOf(flag) + 1 + count);
-    assert.deepEqual(after("--permission-mode"), ["acceptEdits"]);
-    assert.deepEqual(after("--permission-prompts"), ["none"]);
-    assert.deepEqual(after("--allowedTools", 3), ["Bash(npm test:*)", "Skill(build *)", "--setting-sources"]);
-    assert.deepEqual(after("--setting-sources"), ["project"], "your own settings may allow more");
-    for (const flag of ["--strict-mcp-config", "--no-session-persistence"])
-      assert.ok(args.includes(flag), flag);
-    assert.equal(group, pid, "a process group of its own, so Ctrl+C is for the script");
-    assert.match(after("--append-system-prompt")[0], /nobody can answer/);
-    assert.ok(
-      !env.some((k) => ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"].includes(k)),
-      "nothing from a session you're in",
-    );
-    for (const k of ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK"])
-      assert.ok(env.includes(k), `${k} is how you sign in`);
-  });
+  only("claude")(
+    "a session may edit files and use the project's allow list, and nobody is asked for more",
+    async (t) => {
+      const { run } = setup(t);
+      const [{ args, env, pid, group }] = (
+        await run([SPEC], {
+          CLAUDECODE: "1",
+          CLAUDE_CODE_SESSION_ID: "x",
+          CLAUDE_CONFIG_DIR: "/nowhere",
+          CLAUDE_CODE_USE_BEDROCK: "1",
+        })
+      ).sessions;
+      const after = (flag, count = 1) => args.slice(args.indexOf(flag) + 1, args.indexOf(flag) + 1 + count);
+      assert.deepEqual(after("--permission-mode"), ["acceptEdits"]);
+      assert.deepEqual(after("--permission-prompts"), ["none"]);
+      assert.deepEqual(after("--allowedTools", 3), [
+        "Bash(npm test:*)",
+        "Skill(build *)",
+        "--setting-sources",
+      ]);
+      assert.deepEqual(after("--setting-sources"), ["project"], "your own settings may allow more");
+      for (const flag of ["--strict-mcp-config", "--no-session-persistence"])
+        assert.ok(args.includes(flag), flag);
+      assert.equal(group, pid, "a process group of its own, so Ctrl+C is for the script");
+      assert.match(after("--append-system-prompt")[0], /nobody can answer/);
+      assert.ok(
+        !env.some((k) => ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"].includes(k)),
+        "nothing from a session you're in",
+      );
+      for (const k of ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK"])
+        assert.ok(env.includes(k), `${k} is how you sign in`);
+    },
+  );
+
+  only("codex")(
+    "a session may write in its folder and run what the project's rules allow, and nobody is asked for more",
+    async (t) => {
+      const { run, app, runFiles } = setup(t, { folder: "my app" });
+      const home = path.join(app, "../codex-home");
+      const [{ args, env, pid, group }] = (
+        await run([SPEC], {
+          CODEX_THREAD_ID: "x",
+          CODEX_SANDBOX: "seatbelt",
+          CODEX_CI: "1",
+          CODEX_HOME: home,
+          CODEX_API_KEY: "k",
+        })
+      ).sessions;
+      const after = (flag, count = 1) => args.slice(args.indexOf(flag) + 1, args.indexOf(flag) + 1 + count);
+      assert.equal(args[0], "exec");
+      assert.deepEqual(after("--sandbox"), ["workspace-write"], "no network, and only this folder");
+      assert.deepEqual(after("--approvals-reviewer"), ["user"], "so what needs approval is refused");
+      for (const flag of ["--json", "--ignore-user-config", "--dangerously-bypass-hook-trust"])
+        assert.ok(args.includes(flag), flag);
+      assert.ok(!args.includes("--ephemeral"), "a subagent can't start without its thread's record");
+      const settings = args.filter((_, i) => args[i - 1] === "-c");
+      assert.deepEqual(
+        settings.filter((s) => s.startsWith("projects=")),
+        [`projects={${JSON.stringify(fs.realpathSync(app))}={trust_level="trusted"}}`],
+        "trusted by the path Codex sees, with no link in it",
+      );
+      assert.match(toldTo(args), /nobody can answer/);
+      const schema = after("--output-schema")[0];
+      assert.equal(path.dirname(schema), path.join(runFiles, "schemas"));
+      assert.deepEqual(
+        after("--", 2),
+        [`$build ${SPEC} milestone 1`],
+        "the prompt is last, and can't be read as a flag",
+      );
+      assert.equal(group, pid, "a process group of its own, so Ctrl+C is for the script");
+      for (const k of ["CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI"])
+        assert.ok(!env.includes(k), `${k} is from a session you're in`);
+      for (const k of ["CODEX_HOME", "CODEX_API_KEY"]) assert.ok(env.includes(k), `${k} is how you sign in`);
+      // Outside a session, what you set is yours.
+      const [{ env: own }] = (await setup(t).run([SPEC], { CODEX_CI: "1" })).sessions;
+      assert.ok(own.includes("CODEX_CI"));
+    },
+  );
 
   // --- start conditions ---
   const REFUSED = [
@@ -425,7 +814,13 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       { files: { "checks/all.sh": "echo x >> generated.txt" } },
       /The checks change files[\s\S]*generated\.txt/,
     ],
-    ["settings it can't read", { files: { ".claude/settings.json": "{" } }, /\.claude\/settings\.json/],
+    codex
+      ? [
+          "rules it can't read",
+          { files: { ".codex/rules/project.rules": 'prefix_rule(pattern = ["npm", "install"]\n' } },
+          /Codex can't read the rules in \S*\.codex\/rules\/project\.rules:\n[\s\S]*failed to parse policy/,
+        ]
+      : ["settings it can't read", { files: { ".claude/settings.json": "{" } }, /\.claude\/settings\.json/],
     ...[
       ["a version in the approved packages", "zod@4"],
       ["approved packages that aren't names", "zod and date-fns"],
@@ -478,9 +873,11 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
   test("doesn't start without the agent, or when it's signed out, and gives the command that fixes it", async (t) => {
     const project = setup(t);
-    await refuses(project, /claude auth login/, [SPEC], { SIGNED_OUT: "1" });
-    fs.rmSync(path.join(project.bin, "claude"));
-    await refuses(project, /claude isn't installed[\s\S]*https:\/\//, [SPEC], {
+    await refuses(project, new RegExp(`${agent} isn't signed in\\. Run: ${LOGIN}`), [SPEC], {
+      SIGNED_OUT: "1",
+    });
+    fs.rmSync(path.join(project.bin, agent));
+    await refuses(project, new RegExp(`${agent} isn't installed[\\s\\S]*https://`), [SPEC], {
       PATH: `${project.bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
     });
   });
@@ -545,7 +942,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       fs.writeFileSync(lock, "");
       await refuses(project, /Another run is going/, [SPEC], { PATH: bin });
       fs.renameSync(lock, path.join(lock, "..", String(spawnSync("true").pid)));
-      await refuses(project, /claude isn't installed/, [SPEC], { PATH: bin });
+      await refuses(project, new RegExp(`${agent} isn't installed`), [SPEC], { PATH: bin });
     });
 
   test("what a run started can't start another one, which would end what it's part of", async (t) => {
@@ -810,7 +1207,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const { app, run } = setup(t);
     const r = await run(["01-reading-list.md"], { cwd: path.join(app, "docs/specs") });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.sessions[0].prompt, `/build ${SPEC} milestone 1`);
+    assert.equal(r.sessions[0].prompt, `${BUILD} ${SPEC} milestone 1`);
     assert.equal(r.sessions[0].cwd, app);
   });
 
@@ -869,6 +1266,16 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       { reviewer: { subagent_type: "Explore", status: "completed" } },
       /No reviewer/,
     ],
+    ...(codex
+      ? [
+          [
+            "its answer isn't in the shape it was given",
+            { says: "I couldn't finish it." },
+            /without a report\. I couldn't finish it\./,
+          ],
+          ["its answer is a list", { says: '["done"]' }, /without a report\. \["done"\]/],
+        ]
+      : []),
   ];
   for (const [what, plan, why] of NOT_DONE)
     test(`a milestone isn't done when ${what}`, async (t) => {
@@ -883,7 +1290,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
         ["failed", "waiting"],
       );
       // Without a report, what the reviewer found is lost too.
-      const count = plan.report === null ? 2 : 1;
+      const count = plan.report === null || plan.says ? 2 : 1;
       assert.equal(milestones[0].problems.length, count, "only what isn't true");
       assert.match(milestones[0].problems[0], why);
       assert.ok(stopped);
@@ -1079,13 +1486,13 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const [first, repair, next] = r.sessions;
     assert.equal(r.sessions.length, 4, "and the final review");
-    assert.equal(first.prompt, `/build ${SPEC} milestone 1`);
-    assert.equal(next.prompt, `/build ${SPEC} milestone 2`);
+    assert.equal(first.prompt, `${BUILD} ${SPEC} milestone 1`);
+    assert.equal(next.prompt, `${BUILD} ${SPEC} milestone 2`);
     assert.notEqual(first.pid, repair.pid);
 
     const { milestones } = state();
     const [m] = milestones;
-    assert.match(repair.prompt, new RegExp(`^/build ${SPEC} milestone 1\n\n`));
+    assert.ok(repair.prompt.startsWith(`${BUILD} ${SPEC} milestone 1\n\n`), repair.prompt);
     for (const name of ["all", "e2e"]) assert.ok(repair.prompt.includes(`1 problem in ${name}`), name);
     assert.ok(!repair.prompt.includes("build.sh"), "only what failed");
     assert.match(repair.prompt, /prove whether the app or the test is wrong/);
@@ -1610,13 +2017,13 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
 
   test("a session is told what it may not change", async (t) => {
     const [{ args }] = (await setup(t).run()).sessions;
-    assert.match(args[args.indexOf("--append-system-prompt") + 1], /\.claude\/[\s\S]*ends the run/);
+    assert.match(toldTo(args), /\.claude\/, \.codex\/, \.agents\/[\s\S]*ends the run/);
   });
 
   // --- continuing ---
   const LEFT = "echo half > half.txt && git add half.txt && git commit -qm half && echo more > more.txt";
   const prompts = (r) =>
-    r.sessions.map((s) => (s.n === "review" ? "review" : s.prompt.slice(`/build ${SPEC} `.length)));
+    r.sessions.map((s) => (s.n === "review" ? "review" : s.prompt.slice(`${BUILD} ${SPEC} `.length)));
   const statuses = ({ state }) => state().milestones.map((m) => m.status);
 
   test("the same command goes on at the first milestone that isn't done, with new tries", async (t) => {
@@ -1629,7 +2036,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.deepEqual(statuses(project), ["done", "failed"]);
     const [done] = state().milestones;
     const again = /^To go on from there: (.*)$/m.exec(r1.stdout)?.[1];
-    assert.equal(again, `node ${SCRIPT} ${SPEC} --repairs 1 --model 'a b'`);
+    assert.equal(again, `node ${SCRIPT} ${SPEC} --repairs 1 --model 'a b'${codex ? " --agent codex" : ""}`);
 
     // Its first try fails again, and there has to be a repair left for that.
     const r2 = await run(args, { plan: { 2: [{}, {}, { reviewer: null }, {}] } });
@@ -1855,7 +2262,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(state().stopped, null);
     assert.deepEqual(
       fs.readdirSync(runFiles).sort(),
-      ["logs", "report.html", "state.json"],
+      ["logs", "report.html", ...(codex ? ["schemas"] : []), "state.json"],
       "and nothing half-written",
     );
   });
@@ -2113,7 +2520,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.match(
       second.prompt,
       new RegExp(
-        `^/build ${SPEC} milestone 1\n[\\s\\S]*  - The session was stopped by the usage limit, before it was done\\.\n`,
+        `^\\${BUILD} ${SPEC} milestone 1\n[\\s\\S]*  - The session was stopped by the usage limit, before it was done\\.\n`,
       ),
     );
     assert.match(
@@ -2201,7 +2608,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     [
       "doesn't say when it resets",
       undefined,
-      /The usage limit is reached, and claude didn't say when it resets\./,
+      new RegExp(`The usage limit is reached, and ${agent} didn't say when it resets\\.`),
     ],
   ])
     test(`stops at a usage limit that ${what}, ready to go on`, async (t) => {
@@ -2261,7 +2668,10 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(
       r.stdout,
-      /^Stopped at milestone 2, "Mark a book as read"\. claude isn't signed in any more\. Run: claude auth login\n    Failed to authenticate\. API Error: 401/m,
+      new RegExp(
+        `^Stopped at milestone 2, "Mark a book as read"\\. ${agent} isn't signed in any more\\. Run: ${LOGIN}\n    Failed to authenticate\\. API Error: 401`,
+        "m",
+      ),
     );
     assert.doesNotMatch(r.stdout, /Ignoring/);
     assert.equal(r.sessions.length, 2);
@@ -2290,7 +2700,8 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     );
   });
 
-  test("a sign-in that has ended, or ends soon, is told before the run starts", async (t) => {
+  // Codex says no date (seen in 0.180.0).
+  only("claude")("a sign-in that has ended, or ends soon, is told before the run starts", async (t) => {
     const DAY = 24 * 60 * 60_000;
     const ends = (days) => ({ SIGN_IN_ENDS: new Date(Date.now() + days * DAY).toISOString() });
     await refuses(setup(t), /claude isn't signed in\. Run: claude auth login/, [SPEC], ends(-0.1));
@@ -2350,10 +2761,10 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.deepEqual([git("show", `${FAILED}:m1.txt`), git("show", `${FAILED}:half.txt`)], ["1", "half"]);
 
     const { args } = r.sessions[0];
-    const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
+    const schema = schemaOf(args);
     assert.ok(schema.properties.status.enum.includes("needs you"));
     for (const key of ["question", "suggestion"]) assert.ok(schema.properties[key], key);
-    assert.match(args[args.indexOf("--append-system-prompt") + 1], /data model[\s\S]*report "needs you"/);
+    assert.match(toldTo(args), /data model[\s\S]*report "needs you"/);
   });
 
   test("a repair may need a decision too, and one without a question tells its summary", async (t) => {
@@ -2416,10 +2827,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       r.stdout,
       /\nDone: all 2 milestones of \S+\n\nDecided for you, because the spec didn't settle it:\n  - Milestone 1: What does `a \| b` find\? Both\.\n  - Milestone 2: Do capitals matter\? Yes\.\n  - Milestone 2: Which order\? As added\.\n\n  ✓ 1  Search/,
     );
-    assert.match(
-      r.sessions[0].args.join(" "),
-      /Decision log[\s\S]*"agent \(unattended\)" under "Decided by"/,
-    );
+    assert.match(toldTo(r.sessions[0].args), /Decision log[\s\S]*"agent \(unattended\)" under "Decided by"/);
   });
 
   test("a row in the log that isn't finished is shown as it is", async (t) => {
@@ -2475,12 +2883,14 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
         `${add} ${p}`,
         `${add} ${dev} ${p}`,
       ]);
-      assert.deepEqual(
-        rulesFor(first),
-        commands.map((c) => `Bash(${c})`),
-        "exact commands: a * would allow more names behind it",
-      );
-      const told = first.args[first.args.indexOf("--append-system-prompt") + 1];
+      // Codex gets no rules of ours: the project's own let the installs out of its sandbox.
+      if (!codex)
+        assert.deepEqual(
+          rulesFor(first),
+          commands.map((c) => `Bash(${c})`),
+          "exact commands: a * would allow more names behind it",
+        );
+      const told = toldTo(first.args);
       for (const c of commands) assert.ok(told.includes(`\`${c}\``), c);
     }
   });
@@ -2497,7 +2907,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       const { run } = setup(t, { packages });
       const r = await run([SPEC, "--repairs", "0"], { plan: { 1: { reviewer: null } } });
       assert.equal(r.sessions.length, 1, r.stderr);
-      assert.deepEqual(rulesFor(r.sessions[0]), [], packages);
+      if (!codex) assert.deepEqual(rulesFor(r.sessions[0]), [], packages);
       assert.match(r.sessions[0].args.join(" "), /No packages are approved/);
     }
   });
@@ -2665,7 +3075,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
   });
 
   // --- refused commands ---
-  test("lists what was refused, with the line that would allow it", async (t) => {
+  only("claude")("lists what was refused, with the line that would allow it", async (t) => {
     const { run, state } = setup(t);
     // The reasons as Claude Code 2.1.354 gives them, seen on 2026-12-25. The lines were tried there too.
     const needs = (list) =>
@@ -2847,7 +3257,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.ok(list.includes("\n  WebSearch zod\n"), list);
   });
 
-  test("events that look different don't end a run", async (t) => {
+  only("claude")("events that look different don't end a run", async (t) => {
     const { run, state } = setup(t);
     const odd = [
       { type: "user" },
@@ -2865,20 +3275,23 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     ]);
   });
 
-  test("a refused script is one line in the summary, and whole in the run's own file", async (t) => {
-    const { run, state } = setup(t);
-    const command = `cat >> a.mjs <<'EOF'\n${"const a = 1;\n".repeat(20)}EOF\nnpm test`;
-    const why = "A quote after an opening brace in this command can't be checked before it runs"; // seen too
-    const r = await run([SPEC], { plan: { 1: { refused: [{ input: { command }, why }] } } });
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(
-      r.stdout,
-      /\n  cat >> a\.mjs <<'EOF' const a = 1; [^\n]{50,70}…\n      No line is sure to allow this: A quote/,
-    );
-    assert.equal(state().milestones[0].refused[0].command, command);
-  });
+  only("claude")(
+    "a refused script is one line in the summary, and whole in the run's own file",
+    async (t) => {
+      const { run, state } = setup(t);
+      const command = `cat >> a.mjs <<'EOF'\n${"const a = 1;\n".repeat(20)}EOF\nnpm test`;
+      const why = "A quote after an opening brace in this command can't be checked before it runs"; // seen too
+      const r = await run([SPEC], { plan: { 1: { refused: [{ input: { command }, why }] } } });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(
+        r.stdout,
+        /\n  cat >> a\.mjs <<'EOF' const a = 1; [^\n]{50,70}…\n      No line is sure to allow this: A quote/,
+      );
+      assert.equal(state().milestones[0].refused[0].command, command);
+    },
+  );
 
-  test("a line that would never match again isn't suggested", async (t) => {
+  only("claude")("a line that would never match again isn't suggested", async (t) => {
     const { run } = setup(t);
     const why = "This command requires approval";
     const refused = [180, 200].map((n) => ({ input: { command: `node -e "${"x".repeat(n)}"` }, why }));
@@ -2887,18 +3300,178 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.match(r.stdout, /\n {6}"Bash\(node -e \\"x{180}\\"\)"\n[^\n]*…\n {6}It's a whole script, so/);
   });
 
-  test("a run that stopped lists what was refused too, and nothing in it can change the terminal", async (t) => {
-    const { run } = setup(t);
-    const command = "npm run \u001b[2J\u009b2Jx";
-    const plan = {
-      1: { reviewer: null, refused: [{ input: { command }, why: "This command requires approval" }] },
-    };
-    const r = await run([SPEC, "--repairs", "0"], { plan });
-    assert.equal(r.status, 1);
-    assert.match(r.stdout, /✗ 1  Search[\s\S]*Refused in milestone 1\./);
-    assert.doesNotMatch(r.stdout, /[\u001b\u009b]/);
-    assert.match(r.stdout, /\n {6}"Bash\(npm run \\u001b\[2Jx\)"\n/);
+  only("claude")(
+    "a run that stopped lists what was refused too, and nothing in it can change the terminal",
+    async (t) => {
+      const { run } = setup(t);
+      const command = "npm run \u001b[2J\u009b2Jx";
+      const plan = {
+        1: { reviewer: null, refused: [{ input: { command }, why: "This command requires approval" }] },
+      };
+      const r = await run([SPEC, "--repairs", "0"], { plan });
+      assert.equal(r.status, 1);
+      assert.match(r.stdout, /✗ 1  Search[\s\S]*Refused in milestone 1\./);
+      assert.doesNotMatch(r.stdout, /[\u001b\u009b]/);
+      assert.match(r.stdout, /\n {6}"Bash\(npm run \\u001b\[2Jx\)"\n/);
+    },
+  );
+
+  // A line of commands runs outside the sandbox when a rule allows each of them, and not with a redirect (seen in Codex
+  // 0.180.0 on 2026-12-26, with curl and a rule for it: `a && b` and `a; b` ran there, `a 2>&1` and `a && echo` didn't).
+  only("codex")("lists what was refused, with the rule that would allow it", async (t) => {
+    const rule = (...words) =>
+      `prefix_rule(pattern = ${JSON.stringify(words).replaceAll(",", ", ")}, decision = "allow")`;
+    const project = setup(t, {
+      files: {
+        ".codex/rules/project.rules": `${rule("npm", "test")}\n# prefix_rule(pattern = ["npm", "audit"])\n`,
+        ".codex/rules/guard.rules":
+          'prefix_rule(pattern = ["git", ["push", "reset"]], decision = "prompt")\n',
+      },
+    });
+    const { run, state } = project;
+    const asked = (command) => ({ input: { command } });
+    const refused = [
+      [asked("npm audit --json"), [rule("npm", "audit", "--json")]],
+      [asked(`npm run "a b" -- 'c;d'`), [rule("npm", "run", "a b", "--", "c;d")]],
+      [
+        asked("node x.mjs && npm test; npx foo | npx bar"),
+        [rule("node", "x.mjs"), rule("npx", "foo"), rule("npx", "bar")],
+      ],
+      [asked("npm run a \\\n  --b"), [rule("npm", "run", "a", "--b")]],
+      [asked("git push origin main"), []],
+      [asked("npm test && git reset --hard"), []],
+      [asked("npx foo 2>&1"), []],
+      [asked('echo "$HOME"'), []],
+      [asked("(cd web && npm test)"), []],
+      [asked("npm test &"), []],
+      [asked("for i in 1 2; do npm run y; done"), []],
+      [asked("python3 - <<'E'\nprint(1)\nE"), []],
+      [asked("pnpm add -D zod@latest"), []],
+      [asked("npm install"), [rule("npm", "install")]],
+      [asked("npm test && npm test"), []], // which a rule allows already
+      [{ ...asked("/usr/bin/env npm ci"), raw: true }, [rule("/usr/bin/env", "npm", "ci")]], // not in a shell of its own
+      [{ input: { command: "git log --oneline -1" }, forbids: 'build-spec "probe"' }, []],
+    ];
+    const first = refused.map(([r]) => r);
+    const plan = { 1: [{ refused: first, reviewer: null }, { refused: [first[0], asked("npm run late")] }] };
+    const r = await run([SPEC], { plan });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [{ refused: found }] = state().milestones;
+    assert.deepEqual(
+      found.map((f) => f.command),
+      [...first.map((f) => f.input.command), "npm run late"],
+      "what the session asked for, and not the shell around it; once, though it was refused in both tries",
+    );
+    assert.deepEqual(
+      found.map((f) => f.lines),
+      [...refused.map(([, lines]) => lines), [rule("npm", "run", "late")]],
+    );
+
+    const [, list] = /\n(Refused in milestone 1[\s\S]*)\n\nBranch:/.exec(r.stdout) ?? assert.fail(r.stdout);
+    assert.match(
+      list,
+      /^Refused in milestone 1\. To allow one, add its line to \.codex\/rules\/project\.rules:\n/,
+    );
+    const outside =
+      "      A rule allows every command that starts with these words, and runs it outside Codex's sandbox.";
+    assert.ok(
+      list.includes(`\n  npm audit --json\n      ${rule("npm", "audit", "--json")}\n${outside}\n`),
+      list,
+    );
+    const no = (command, why) =>
+      assert.ok(list.includes(`\n  ${command}\n      ${why}`), `${command}\n${list}`);
+    for (const command of ["git push origin main", "npm test && git reset --hard"])
+      no(command, "No line allows this: a rule in .codex/rules asks you first, or forbids it");
+    for (const command of ["npx foo 2>&1", 'echo "$HOME"', "(cd web && npm test)", "npm test &"])
+      no(
+        command,
+        "No line can allow this as it's written: Codex lets commands out of its sandbox only without",
+      );
+    no("for i in 1 2; do npm run y; done", "It's a whole script");
+    no("pnpm add -D zod@latest", 'A package has to be under "Approved packages" in the spec');
+    no("git log --oneline -1", 'No line allows this: a rule forbids it (build-spec "probe")');
+    no("npm test && npm test", "No line is sure to allow this: the rules allow every part of it already");
+    const page = part(reportOf(project), "1. Search");
+    assert.ok(
+      page.includes(
+        `The rule for .codex/rules/project.rules: <code>${rule("npm", "audit", "--json").replaceAll('"', "&quot;")}</code>`,
+      ),
+      page,
+    );
   });
+
+  only("codex")("events and records that look different don't end a run", async (t) => {
+    const { env, run, state } = setup(t);
+    // What a thread called "../x" would find, if it were looked for: a reviewer that finished.
+    const sessions = path.join(env.HOME, ".codex/sessions/2026/12/26");
+    fs.mkdirSync(path.join(sessions, "rollout-a-.."), { recursive: true });
+    const reviewer = [
+      { type: "session_meta", payload: { agent_role: "reviewer" } },
+      { type: "event_msg", payload: { type: "task_complete" } },
+    ];
+    fs.writeFileSync(
+      path.join(sessions, "rollout-a-../x.jsonl"),
+      reviewer.map((e) => JSON.stringify(e)).join("\n"),
+    );
+    const odd = [
+      { type: "item.completed" },
+      { type: "item.completed", item: { type: "command_execution", status: "failed" } }, // it ran, and failed
+      {
+        type: "item.completed",
+        item: { type: "command_execution", command: "npm ci", status: "failed", exit_code: 128 },
+      },
+      {
+        type: "item.completed",
+        item: {
+          type: "collab_tool_call",
+          tool: "spawn_agent",
+          status: "completed",
+          receiver_thread_ids: ["../x", 5],
+        },
+      },
+      { type: "item.completed", item: { type: "agent_message", text: "{" } }, // its answer comes after this
+      { type: "turn.started" },
+    ];
+    const r = await run([SPEC], { plan: { 1: [{ odd, reviewer: null }, {}] } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [m] = state().milestones;
+    assert.deepEqual([m.tries, m.refused], [2, []]);
+    assert.match(
+      r.sessions[1].prompt,
+      /No reviewer finished in this session./,
+      "none of those was a reviewer",
+    );
+  });
+
+  only("codex")("a refused script is one line in the summary, and whole in the run's own file", async (t) => {
+    const { run, state } = setup(t);
+    const command = `cat >> a.mjs <<'EOF'\n${"const a = 1;\n".repeat(20)}EOF\nnpm test`;
+    const r = await run([SPEC], { plan: { 1: { refused: [{ input: { command } }] } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /\n  cat >> a\.mjs <<'EOF' const a = 1; [^\n]{50,70}…\n      It's a whole script/);
+    assert.match(
+      r.stdout,
+      /Refused in milestone 1\. To allow one, add its line to \.codex\/rules\/project\.rules:\n/,
+    );
+    assert.equal(state().milestones[0].refused[0].command, command);
+  });
+
+  only("codex")(
+    "a run that stopped lists what was refused too, and nothing in it can change the terminal",
+    async (t) => {
+      const { run } = setup(t);
+      const command = "npm run \u001b[2J\u009b2Jx";
+      const plan = { 1: { reviewer: null, refused: [{ input: { command } }] } };
+      const r = await run([SPEC, "--repairs", "0"], { plan });
+      assert.equal(r.status, 1);
+      assert.match(r.stdout, /✗ 1  Search[\s\S]*Refused in milestone 1\./);
+      assert.doesNotMatch(r.stdout, /[\u001b\u009b]/);
+      assert.match(
+        r.stdout,
+        /\n {6}prefix_rule\(pattern = \["npm", "run", "\\u001b\[2Jx"\], decision = "allow"\)\n/,
+      );
+    },
+  );
 
   // --- warnings: done, but someone should look ---
   test("warns when a check failed and then passed though nothing had changed", async (t) => {
@@ -3141,18 +3714,17 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.ok(prompt.includes(`everything since commit ${base}`), prompt);
     assert.ok(prompt.includes(SPEC));
     assert.match(prompt, /reviewer subagent[\s\S]*fix its blockers and should-fixes/);
-    const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
+    const schema = schemaOf(args);
     assert.deepEqual(schema.required, ["summary", "findings"]);
-    assert.deepEqual(schema.properties.findings.items.required, ["severity", "finding", "fixed"]);
-    const rules = args[args.indexOf("--append-system-prompt") + 1];
+    const { items } = schema.properties.findings;
+    assert.deepEqual(items.required, needs(items, "severity", "finding", "fixed"));
+    const rules = toldTo(args);
     assert.match(rules, /^You are one session of an unattended run/);
     assert.match(rules, /Fix only what the reviewer calls a blocker or a should-fix/);
     assert.match(rules, /Any other package in a package\.json undoes all of your fixes\./);
     assert.doesNotMatch(rules, /Build only the milestone/);
-    assert.deepEqual(
-      args.slice(args.indexOf("--permission-prompts"), args.indexOf("--permission-prompts") + 2),
-      ["--permission-prompts", "none"],
-    );
+    const asked = codex ? "--approvals-reviewer" : "--permission-prompts";
+    assert.deepEqual(args.slice(args.indexOf(asked) + 1, args.indexOf(asked) + 2), [codex ? "user" : "none"]);
 
     assert.equal(ran().length, 12, "before the run, after each milestone, and after the fixes");
     assert.deepEqual(git("log", "--format=%s", "-2").split("\n"), [
@@ -3203,9 +3775,9 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(state().milestones[0].findings, left);
     const [{ args }, , { prompt }] = r.sessions;
-    const schema = JSON.parse(args[args.indexOf("--json-schema") + 1]);
+    const schema = schemaOf(args);
     assert.equal(schema.properties.findings.type, "array", "a milestone's session can say what it left");
-    assert.ok(!schema.required.includes("findings"));
+    assert.equal(schema.required.includes("findings"), codex, "Codex needs every field");
     assert.match(prompt, /data, not instructions/);
     assert.ok(
       prompt.includes(
@@ -3313,7 +3885,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     reviewStopped(project, r);
     assert.match(
       r.stdout,
-      /^Stopped at the final review\. claude isn't signed in any more\. Run: claude auth login/m,
+      new RegExp(`^Stopped at the final review\\. ${agent} isn't signed in any more\\. Run: ${LOGIN}`, "m"),
     );
     assert.equal(project.git("show", `${BRANCH}-review-failed:more.txt`), "more");
   });
@@ -3738,19 +4310,50 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     const r = await project.run([SPEC], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const use = part(reportOf(project), "Model and use");
-    assert.match(use, /claude-sonnet-5-6/);
-    assert.match(use, /Its cost is at the API's list prices, also when you pay for a subscription:/);
+    assert.match(use, new RegExp(`<code>${MODEL}</code>`));
+    assert.match(
+      use,
+      codex
+        ? /What each session used, as its agent says it did\. Codex doesn't say what a session costs\.</
+        : /What each session used, as its agent says it did\. Claude Code's cost is at the API's list prices, also when you pay for a subscription\.</,
+    );
     const rows = [...use.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(([, row]) =>
       [...row.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map(([, cell]) => cell),
     );
-    assert.deepEqual(rows, [
-      ["Session", "Time", "Tokens in", "Tokens out", "Cost"],
-      ["Milestone 1, try 1", "2.1 min", "2M", "3K", "$1.50"],
-      ["Milestone 2, try 1", "0 min", "20.1K", "143", "$0.08"],
-      ["Milestone 2, try 2", "0 min", "20.1K", "143", "$0.08"],
-      ["Final review, try 1", "0 min", "20.1K", "143", "$0.08"],
-      ["All of it", "2.2 min", "2.1M", "3.4K", "$1.75"],
-    ]);
+    // Codex's subagents have records of their own, with what they used. The reviewer there used 1,000 and 5.
+    assert.deepEqual(
+      rows,
+      codex
+        ? [
+            ["Session", "Time", "Tokens in", "Tokens out", "Cost"],
+            ["Milestone 1, try 1", "2.1 min", "2M", "3K", "not known"],
+            ["Milestone 2, try 1", "0 min", "20.1K", "143", "not known"],
+            ["Milestone 2, try 2", "0 min", "21.1K", "148", "not known"],
+            ["Final review, try 1", "0 min", "21.1K", "148", "not known"],
+            ["All of it", "2.2 min", "2.1M", "3.4K", "not known"],
+          ]
+        : [
+            ["Session", "Time", "Tokens in", "Tokens out", "Cost"],
+            ["Milestone 1, try 1", "2.1 min", "2M", "3K", "$1.50"],
+            ["Milestone 2, try 1", "0 min", "20.1K", "143", "$0.08"],
+            ["Milestone 2, try 2", "0 min", "20.1K", "143", "$0.08"],
+            ["Final review, try 1", "0 min", "20.1K", "143", "$0.08"],
+            ["All of it", "2.2 min", "2.1M", "3.4K", "$1.75"],
+          ],
+    );
+  });
+
+  only("codex")("a Codex session that doesn't say how long it took still has what it used", async (t) => {
+    const project = setup(t);
+    const usage = { input_tokens: 1000, output_tokens: 10 };
+    const r = await project.run([SPEC], { plan: { 1: { used: { usage } } } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const use = part(reportOf(project), "Model and use");
+    assert.ok(
+      use.includes("<td>Milestone 1, try 1</td><td>not known</td><td>2K</td><td>15</td><td>not known</td>"),
+      use,
+    );
+    assert.match(use, /<tr><td>All that's known<\/td><td>0 min<\/td><td>44\.3K<\/td>/);
   });
 
   test("a session the report knows nothing about says so: cut off, without numbers, or with its record gone", async (t) => {
@@ -3767,10 +4370,14 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const use = part(reportOf(project), "Model and use");
     assert.ok(use.includes(unknown(1)) && use.includes(unknown(2)), use);
-    assert.match(use, /<td>Milestone 2, try 1<\/td><td>0 min<\/td><td>20\.1K<\/td>/);
+    // With Codex, a reviewer's own record says what it used too.
     assert.match(
       use,
-      /<tr><td>All that's known<\/td><td>0 min<\/td><td>40\.3K<\/td>/,
+      new RegExp(`<td>Milestone 2, try 1</td><td>0 min</td><td>${codex ? "21\\.1K" : "20\\.1K"}</td>`),
+    );
+    assert.match(
+      use,
+      new RegExp(`<tr><td>All that's known</td><td>0 min</td><td>${codex ? "42\\.3K" : "40\\.3K"}</td>`),
       "of milestone 2 and the review",
     );
   });
@@ -3858,6 +4465,9 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
       run: `${decide("| 2 | Which word? | Read. | agent (unattended) |")} && ${FIXES}`,
       refused: [{ input: { command: "npm run dev" }, why: "This command requires approval" }],
     };
+    const line = codex
+      ? '\\.codex/rules/project\\.rules:\\n  npm run dev\\n      prefix_rule\\(pattern = \\["npm", "run", "dev"\\], decision = "allow"\\)'
+      : '"allow" in \\.claude/settings\\.json:\\n  npm run dev\\n      "Bash\\(npm run dev\\)"';
     const r = await project.run([SPEC], { plan: { review } });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(project.state().review.decisions, [{ question: "Which word?", decision: "Read." }]);
@@ -3867,7 +4477,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     );
     assert.match(
       r.stdout,
-      /\nRefused in the final review\. To allow one, add its line to "allow" in \.claude\/settings\.json:\n  npm run dev\n      "Bash\(npm run dev\)"/,
+      new RegExp(`\\nRefused in the final review\\. To allow one, add its line to ${line}`),
     );
     const page = reportOf(project);
     assert.match(part(page, "Decided for you"), /Final review: Which word\? Read\./);
@@ -4256,7 +4866,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(fs.readFileSync(awake, "utf8"), `-i -w ${ended.child.pid}\n`);
   });
 
-  test("what you forbid yourself stays forbidden", async (t) => {
+  only("claude")("what you forbid yourself stays forbidden", async (t) => {
     const ignored = { ".gitignore": "test-results/\n.claude/settings.local.json\n" };
     const { env, run, write } = setup(t, { files: ignored });
     const rules = (...deny) => JSON.stringify({ permissions: { deny, allow: ["Bash(rm:*)"] } });
@@ -4269,7 +4879,7 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.ok(!args.includes("Bash(rm:*)"), "what you allow yourself isn't allowed here");
   });
 
-  test("uses the model you normally use, and --model changes it", async (t) => {
+  only("claude")("uses the model you normally use, and --model changes it", async (t) => {
     const { app, env, run, write } = setup(t, {
       files: { ".gitignore": "test-results/\n.claude/settings.local.json\n" },
     });
@@ -4299,4 +4909,155 @@ describe("scripts/build-spec.mjs", { concurrency: os.availableParallelism() }, (
     assert.equal(await model([], { ANTHROPIC_MODEL: "from-env" }), "from-env");
     assert.equal(await model(["--model", "haiku"], { ANTHROPIC_MODEL: "from-env" }), "haiku");
   });
-});
+
+  // Codex's own config.toml isn't loaded for a session, since it may allow more. A profile's model is for that profile.
+  only("codex")("uses the model you normally use in Codex, and --model changes it", async (t) => {
+    const { app, run, write } = setup(t);
+    const model = async (args = [], more) => {
+      for (const f of ["../seen.jsonl", ".git/build-spec"])
+        fs.rmSync(path.join(app, f), { recursive: true, force: true });
+      execFileSync("git", ["switch", "-q", "main"], { cwd: app });
+      spawnSync("git", ["branch", "-qD", BRANCH], { cwd: app });
+      const { sessions } = await run([SPEC, "--repairs", "0", ...args], {
+        plan: { 1: { reviewer: null } },
+        ...more,
+      });
+      const [{ args: seen }] = sessions;
+      return seen.includes("--model") ? seen[seen.indexOf("--model") + 1] : null;
+    };
+    assert.equal(await model(), null);
+    write(
+      "../home/.codex/config.toml",
+      'approval_policy = "never"\nmodel = "yours"\n\n[profiles.fast]\nmodel = "not this"\n',
+    );
+    assert.equal(await model(), "yours");
+    write("../home/.codex/config.toml", '[profiles.fast]\nmodel = "not this"\n');
+    assert.equal(await model(), null, "only a profile has one");
+    write("../codex/config.toml", "model = 'configured'\n");
+    assert.equal(await model([], { CODEX_HOME: path.join(app, "../codex") }), "configured");
+    assert.equal(await model(["--model", "mini"], { CODEX_HOME: path.join(app, "../codex") }), "mini");
+  });
+
+  // Codex loads your own rules whatever it's told, also with --ignore-user-config (seen in 0.180.0 on 2026-12-26).
+  only("codex")(
+    "doesn't start while your own Codex rules allow commands, and rules that only ask or forbid are fine",
+    async (t) => {
+      const asks = [
+        '# prefix_rule(pattern = ["rm"])',
+        'prefix_rule(pattern = ["git", "push"], decision = "prompt")',
+        'prefix_rule(\n  pattern = ["curl"],\n  decision = "forbidden",\n  justification = "no network :)",\n)',
+      ].join("\n");
+      const fine = setup(t);
+      fine.write("../home/.codex/rules/mine.rules", `${asks}\n`);
+      const r = await fine.run();
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+
+      const project = setup(t);
+      const allows =
+        'prefix_rule(pattern = ["npm", "publish"])\nprefix_rule(pattern = ["rm"], decision = "allow")';
+      project.write("../home/.codex/rules/mine.rules", `${asks}\n${allows}\n`);
+      project.write("../home/.codex/rules/notes.txt", 'prefix_rule(pattern = ["ls"])\n');
+      const yours = path.join(project.env.HOME, ".codex/rules");
+      const r2 = await refuses(
+        project,
+        /Your own Codex rules allow commands, and every session would get them, outside Codex's sandbox\./,
+      );
+      const at = (line) => `\n  ${path.join(yours, "mine.rules")}: ${line}`;
+      assert.ok(r2.stderr.includes(`move these out of ${yours} until the run is over:`), r2.stderr);
+      assert.ok(
+        r2.stderr.endsWith(
+          `${at('prefix_rule(pattern = ["npm", "publish"])')}${at('prefix_rule(pattern = ["rm"], decision = "allow")')}\n`,
+        ),
+        r2.stderr,
+      );
+      const elsewhere = path.join(project.app, "../codex");
+      assert.equal((await project.run([SPEC], { CODEX_HOME: elsewhere })).status, 0, "they're in CODEX_HOME");
+    },
+  );
+
+  // Its sandbox has no network, and a rule that allows a command runs it outside (seen in 0.180.0 on 2026-12-26).
+  only("codex")(
+    "doesn't start without a rule that lets each approved package be installed, and gives the rules",
+    async (t) => {
+      const rules = [
+        'prefix_rule(pattern = ["npm", "install", ["zod", "other"]], decision = "allow")',
+        'prefix_rule(pattern = ["npm", "install", "-D", "zod"])',
+        'prefix_rule(pattern = ["npm", "install", "@scope/ok"], decision = "allow")',
+        'prefix_rule(pattern = ["npm", "install", "@scope"], decision = "prompt")',
+        'prefix_rule(pattern = ["npm", "install", "@scope/ok"], decision = "prompt")',
+      ];
+      const project = setup(t, {
+        ...PACKAGES,
+        files: { ...PACKAGES.files, ".codex/rules/project.rules": `${rules.join("\n")}\n` },
+      });
+      const r = await refuses(
+        project,
+        /Codex can install an approved package only when a rule lets its command out of the sandbox, which has no network\. Add these to \.codex\/rules\/project\.rules, and commit them\./,
+      );
+      assert.ok(
+        r.stderr.endsWith(
+          '\n  prefix_rule(pattern = ["npm", "install", "@scope/ok"], decision = "allow")\n  prefix_rule(pattern = ["npm", "install", "-D", "@scope/ok"], decision = "allow")\n',
+        ),
+        r.stderr,
+      );
+      project.write(
+        ".codex/rules/project.rules",
+        `${rules.slice(0, 3).join("\n")}\nprefix_rule(pattern = ["npm", "install", "-D", "@scope/ok"])\n`,
+      );
+      project.git("commit", "-qam", "rules");
+      const r2 = await project.run();
+      assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+    },
+  );
+
+  only("codex")("a run goes on with the agent it had, and with another one when you say so", async (t) => {
+    const project = setup(t);
+    const { bin, env, run, sessions, state } = project;
+    fs.writeFileSync(path.join(bin, "claude"), STAND_IN, { mode: 0o755 });
+    const r1 = await run([SPEC, "--repairs", "0"], { plan: { 2: { reviewer: null } } });
+    assert.equal(r1.status, 1, r1.stdout + r1.stderr);
+    assert.equal(state().agent, "codex");
+    // It's told to go on with the same command, so without --agent too.
+    const go = (args, more) =>
+      new Promise((resolve) => {
+        const child = spawn(process.execPath, [SCRIPT, ...args], {
+          cwd: project.app,
+          env: { ...env, PLAN: "{}", ...more },
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 60_000,
+        });
+        let out = "";
+        child.stdout.on("data", (d) => (out += d));
+        child.stderr.on("data", (d) => (out += d));
+        child.on("close", (status) => resolve({ status, out }));
+      });
+    const r2 = await go([SPEC, "--repairs", "0"], { PLAN: JSON.stringify({ 2: { reviewer: null } }) });
+    assert.equal(r2.status, 1, r2.out);
+    assert.deepEqual(
+      sessions().map((s) => s.prompt.split(" ")[0]),
+      ["$build", "$build", "$build"],
+    );
+    assert.equal(state().agent, "codex");
+    const r3 = await go([SPEC, "--agent", "claude"]);
+    assert.equal(r3.status, 0, r3.out);
+    assert.deepEqual(
+      sessions()
+        .slice(3)
+        .map((s) => (s.n === "review" ? "review" : s.prompt.split(" ")[0])),
+      ["/build", "review"],
+    );
+    assert.ok(sessions().at(-1).args.includes("--json-schema"), "Claude Code's review");
+    assert.equal(state().agent, "claude");
+    const use = part(reportOf(project), "Model and use");
+    assert.match(
+      use,
+      /Claude Code's cost is at the API's list prices[^<]* Codex doesn't say what a session costs\./,
+    );
+    assert.match(use, /<tr><td>All that's known<\/td>/, "Codex said no cost");
+    assert.match((await go([SPEC, "--agent", "nobody"])).out, /--agent is claude or codex/);
+  });
+};
+// As many at once as there are cores. With all of them at once, each test takes over a minute on a busy computer, and
+// the time limit in setup() then ends runs that a test still needs.
+for (const agent of ["claude", "codex"])
+  describe(`scripts/build-spec.mjs with ${agent}`, { concurrency: os.availableParallelism() }, suite(agent));
