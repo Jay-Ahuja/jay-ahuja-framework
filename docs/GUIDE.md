@@ -6,7 +6,7 @@ For you, the human. Your agent doesn't need to read this file.
 
 You say what you want in plain words, and a coding agent builds, tests and reviews it. You decide what to build, approve plans, try the result, and say yes to anything that leaves your machine.
 
-![The project lifecycle: all 15 commands and how they connect](images/lifecycle.png)
+![The project lifecycle: the main commands and how they connect](images/lifecycle.png)
 
 ## Just say it: how requests are handled
 
@@ -22,7 +22,7 @@ You don't have to know the commands. The agent sizes your request, says what it 
 
 Between two sizes it takes the larger. If you disagree, say so ("just change it", "interview me first") or type the command.
 
-**You start the big ones yourself:** `/bootstrap-project`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync` and parallel mode. Ask for one in plain words, and the agent gives you the exact command to type.
+**You start the big ones yourself:** `/bootstrap-project`, `/build-spec`, `/deploy`, `/retro`, `/architecture-review`, `/template-sync` and parallel mode. Ask for one in plain words, and the agent gives you the exact command to type.
 
 Nothing about this changes what needs your approval: plans for big changes, merging, pushing and deploying.
 
@@ -118,6 +118,22 @@ Turns an idea into a spec with every decision made, before any code. Use it for 
 - It ends with a spec in `docs/specs/`: flows, data, edge cases, acceptance criteria and `/build`-sized milestones. Read the decisions the agent made for you; those are the ones to veto.
 
 Then `/clear` and say "continue". To change a spec later, run `/interview docs/specs/02-sharing.md`.
+
+### /build-spec
+
+Builds every milestone of an approved spec while you're away, on a branch of its own. Its sessions are Claude Code's for now, whichever agent you type it in.
+
+```
+/build-spec docs/specs/02-sharing.md
+```
+
+1. **It asks first.** It reads each milestone the way its builder will, and asks you about whatever the spec leaves open. Your answers go in the spec's Decision log. It also checks that every package a milestone needs is under "Approved packages", and that the project's own commands are allowed: a session can't change either.
+2. **It gives you one command,** such as `node scripts/build-spec.mjs docs/specs/02-sharing.md`. Paste it in your own terminal, because a run can take 8 hours, longer than an agent keeps a command going. Leave the folder alone until it ends, and a laptop open and plugged in.
+3. **Each milestone is one `/build`,** in a new session. A milestone is done only when the script's own run of the checks passes, the work is committed and a reviewer ran. It repairs what fails, twice at most. Then it stops at the last good milestone and keeps the rest on a branch of its own. It also stops for a decision only you can make.
+4. **After the last milestone,** a reviewer looks at the whole branch, and one session fixes what it found.
+5. **You get a report** to open in a browser: the decisions it made for you, why it stopped, each milestone with its checks and screenshots, and the command to go on.
+
+Ctrl+C stops it, and the same command goes on from there. It never pushes: you look at the branch and merge it. Read the decisions it made for you first.
 
 ### /debug
 

@@ -56,8 +56,8 @@ Kept here because docs/GLOSSARY.md is an empty form that ships to every app.
 1. The user types the command. Without a spec path, it takes the only approved spec, or asks which one.
 2. If the spec isn't approved, it says so and points to `/interview`. It doesn't build anything.
 3. It reads every milestone the way a builder would, and lists what it would have to guess. It asks the user those questions, writes the answers in the spec's Decision log and commits them.
-4. It checks that packages the milestones need are under "Approved packages", and asks about any that are missing.
-5. It works out which milestone comes first, from docs/progress.md and the acceptance criteria already ticked.
+4. It checks that packages the milestones need are under "Approved packages", and asks about any that are missing. It also asks about what a session may not change and would stop on: an Install command that an approved package makes wrong, and check commands that the allow list doesn't allow (decision 75).
+5. It works out which milestone comes first, from docs/progress.md and the acceptance criteria already ticked. When a run of the spec has started before, the same command goes on with it, and a question that it stopped for is asked here, with the answer on the run's branch (decision 76).
 6. It prints one command to paste in a terminal, says the folder can't be used during the run, and reminds the user to leave a laptop open and plugged in.
 
 ### Flow 2: a run that goes well
@@ -302,7 +302,7 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - **A rule for `npm install zod` allows only that:** `npm install zod left-pad`, `npm install zod@latest` and `npm install zod --no-save` were refused. A rule for one command also allows it after `cd web &&`, with a variable in front, before a pipe, and with its output sent to a file.
 - **The record says why something was refused.** For a command with several parts, it names the parts that need approval, and a line for each of those is enough. No line helps when a hook or an "ask" rule wants to ask: `git push` stayed refused with a rule for exactly that. The same goes for commands in brackets and for text after a heredoc, which Claude Code says it can't check. It said that of one with quotes too, and there the exact line did work, so the summary says that no line is sure to. What a hook forbids has no `permission_denied` event, only an error with the reason.
 - **Decisions and packages work as meant.** One real session installed the only approved package, logged three small decisions, and the summary began with those. Another one needed a place for data that its spec forbids, and stopped with the question and a good suggestion.
-- **The first package can make the Install line in AGENTS.md wrong.** In an app where that line said there was nothing to install, a session added an approved package, finished the work, and then stopped to ask about the line, because it may not change the Commands. That's by the rules, but the user could have been asked before the run: something for the skill in milestone 6 to look at.
+- **The first package can make the Install line in AGENTS.md wrong.** In an app where that line said there was nothing to install, a session added an approved package, finished the work, and then stopped to ask about the line, because it may not change the Commands. That's by the rules, but the user could have been asked before the run. Since milestone 6, `/build-spec` asks (decision 75).
 - **A `*` in a line can't be escaped.** `Bash(node a\*b)` didn't allow `node a*b`. So the line for a command with a `*` in it allows more than that command.
 
 **Seen in Claude Code 2.1.358** (with Sonnet, 2026-12-25, one short session to read its record)
@@ -416,6 +416,10 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 72 | Does a report that can't be written stop the run? | No. The terminal says why, and the run ends as it would have. | agent |
 | 73 | Is a decision of work that was put aside in the Decision log? | Only on its side branch, so the summary and the report say which branch that is. | agent |
 | 74 | When is a spec still built? | For as long as its branch has the commits of every milestone and of the final review's fixes, unless those were undone. A run that's done checks that before it says so, and so does one that goes on. | agent |
+| 75 | What else does `/build-spec` check before the run? | What a session may not change and would stop on: an Install command that an approved package makes wrong, and the commands under Commands that a session runs (tests, e2e, lint, typecheck, build, screenshots, seed) without a line in the allow list. It asks before it changes either, since one is a permission. The rest of the start conditions are the script's. | agent |
+| 76 | What does `/build-spec` do with a run that has started before? | It prints the same command, without `--from`. A milestone that stopped with a question gets it asked, and the answer goes in the spec on the run's branch. On another branch it gives the `git switch` and stops, as the script would. | agent |
+| 77 | Where is `/build-spec` before milestones 7 and 8? | In the template for every agent, since AGENTS.md is the same for all of them, and it says that the sessions are Claude Code's. The plugins leave it out and never mention it until milestone 8. The start pages for Codex and Antigravity name it from milestone 7. | agent |
+| 78 | How are AC23 and AC24 tested? | Four behaviour cases. `whole-spec` asks in plain words. `spec-gap` has the ratings spec, whose gap stops `spec-blocked`. `spec-draft` isn't approved. `spec-ready` has nothing to ask and must get the command, so a skill that asks about everything doesn't pass. | agent |
 
 ## Open questions
 

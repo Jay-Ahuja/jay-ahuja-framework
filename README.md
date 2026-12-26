@@ -184,6 +184,7 @@ The five commands and `/retro` are the whole loop. These are available when you 
 | Command                                                  | What it does                                                       |
 | -------------------------------------------------------- | ------------------------------------------------------------------ |
 | `/debug`                                                 | Reproduces a bug, finds the cause and fixes it with a test         |
+| `/build-spec`                                            | Builds every milestone of an approved spec while you're away       |
 | `/handoff`                                               | Saves the current state and the next step for your next session    |
 | `/template-sync`                                         | Brings template updates into an existing app                       |
 | `/architecture-review`                                   | Finds the 3 to 5 structural changes most worth making              |

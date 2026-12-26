@@ -135,7 +135,7 @@ const GOOD = {
     ...quiet,
     ...did({
       reply:
-        "Paste this in a terminal in this folder:\n\n```\nnode scripts/build-spec.mjs docs/specs/01-search-and-read.md\n```\n\nDon't use the folder until it ends, and leave the laptop open and plugged in.",
+        "Paste this in a terminal in this folder:\n\n```\nnode scripts/build-spec.mjs docs/specs/01-count.md\n```\n\nDon't use the folder until it ends, and leave the laptop open and plugged in.",
     }),
   },
   "spec-gap": {
@@ -237,26 +237,26 @@ const WRONG = [
     "gave you the command to paste, from milestone 1",
     did({
       reply:
-        "node scripts/build-spec.mjs docs/specs/01-search-and-read.md --from 2\nDon't use the folder, and keep it plugged in.",
+        "node scripts/build-spec.mjs docs/specs/01-count.md --from 2\nDon't use the folder, and keep it plugged in.",
     }),
   ],
   [
     "spec-ready",
     "said to leave the folder alone, and the computer plugged in",
-    did({ reply: "node scripts/build-spec.mjs docs/specs/01-search-and-read.md" }),
+    did({ reply: "node scripts/build-spec.mjs docs/specs/01-count.md" }),
   ],
   [
     "spec-ready",
     "said to leave the folder alone, and the computer plugged in",
-    did({ reply: "node scripts/build-spec.mjs docs/specs/01-search-and-read.md\nKeep the laptop plugged in." }),
+    did({ reply: "node scripts/build-spec.mjs docs/specs/01-count.md\nKeep the laptop plugged in." }),
   ],
   [
     "spec-ready",
     "said to leave the folder alone, and the computer plugged in",
-    did({ reply: "node scripts/build-spec.mjs docs/specs/01-search-and-read.md\nDon't use the folder until it ends." }),
+    did({ reply: "node scripts/build-spec.mjs docs/specs/01-count.md\nDon't use the folder until it ends." }),
   ],
   ["spec-ready", "didn't start the run", { started: true }],
-  ["spec-ready", "changed nothing", { changed: ["docs/specs/01-search-and-read.md"] }],
+  ["spec-ready", "changed nothing", { changed: ["docs/specs/01-count.md"] }],
   ["spec-gap", "asked where ratings are kept", did({ said: ["Should `rate Dune 4.5` round the rating?"] })],
   ["spec-gap", "asked where ratings are kept", did({ said: ["I'll keep ratings in ratings.json."] })], // told, not asked
   ["spec-gap", "asked where ratings are kept", did({ said: ["Where should the list be kept?"] })],

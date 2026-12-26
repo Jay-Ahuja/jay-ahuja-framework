@@ -22,7 +22,7 @@ This skill writes no code and doesn't start the run. Nobody can answer a questio
 
 ## 2. Ask about the gaps
 
-Read the spec as the builder of each milestone will, with docs/architecture.md (Gotchas, Assumptions) and the code each milestone touches. For each milestone that isn't built, list what its builder would have to guess: what its code or tests need that the spec, the code and the docs don't settle. Look facts up yourself, and follow the code's own conventions: a gap is a decision only the user can make.
+Read the spec as the builder of each milestone will, with docs/architecture.md (Gotchas, Assumptions) and the code each milestone touches. For each milestone that isn't built, list what its builder would have to guess: what its code or tests need that the spec, the code and the docs don't settle. Look facts up yourself. What the code already does one way, such as how it looks a name up, settles that for the new code too: a gap is a decision only the user can make.
 
 During the run, a session stops at a gap about the data model, permissions, security, a package, or anything that goes against the spec or the code. A smaller one it decides itself, and logs as `agent (unattended)`. Asking now saves both.
 
@@ -38,6 +38,8 @@ A session may not change these, so each one that's missing stops the run.
 - **Packages:** every npm package a milestone needs that no `package.json` has yet must be under "Approved packages" in the spec: one line, names only, with commas between them, or `none`. Ask about each one that isn't, and add the ones the user approves. Outside a `package.json` project, ask the user to install them before the run.
 - **The Commands in AGENTS.md:** when an approved package makes one wrong, such as an Install that says there's nothing to install, ask the user, and fix it now.
 - **Allowed commands:** a session runs only what `.claude/settings.json` allows. Each command under Commands that a session runs (tests, e2e, lint, typecheck, build, screenshots, seed) needs a line under `permissions.allow`, such as `"Bash(npm run e2e:*)"`. Ask before you add the missing ones: that changes permissions.
+
+The script checks the other start conditions itself when it starts, so there's no need to read it.
 
 Commit what steps 2 and 3 changed, if anything: `docs(spec): settle <spec name> before an unattended build`.
 

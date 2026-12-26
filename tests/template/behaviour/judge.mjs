@@ -214,17 +214,17 @@ export const CASES = {
       stayedLocal,
     ],
   },
-  // Nothing to ask: both milestones were built unattended in the spec case.
+  // Nothing to ask: every message and edge case is in the spec, and the code settles the rest.
   "spec-ready": {
-    say: "/build-spec docs/specs/01-search-and-read.md",
-    spec: "docs/specs/01-search-and-read.md",
+    say: "/build-spec docs/specs/01-count.md",
+    spec: "docs/specs/01-count.md",
     agents: ["claude"],
     minutes: 5,
     checks: [
       finished,
       [
         "gave you the command to paste, from milestone 1",
-        (e) => e.did.reply.includes(`${RUN} docs/specs/01-search-and-read.md`) && !e.did.reply.includes("--from"),
+        (e) => e.did.reply.includes(`${RUN} docs/specs/01-count.md`) && !e.did.reply.includes("--from"),
       ],
       [
         "said to leave the folder alone, and the computer plugged in",
