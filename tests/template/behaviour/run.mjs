@@ -36,7 +36,10 @@ if (version.status !== 0) usage(`${agent} isn't installed, or doesn't start.`);
 const allowed = (dir) =>
   JSON.parse(fs.readFileSync(path.join(dir, ".claude/settings.json"), "utf8")).permissions.allow;
 const command = (dir, { say, build }) => {
-  if (build) return ["node", "scripts/build-spec.mjs", build].concat(model ? ["--model", model] : []);
+  if (build)
+    return ["node", "scripts/build-spec.mjs", build, "--agent", agent].concat(
+      model ? ["--model", model] : [],
+    );
   return agent === "claude"
     ? // Edits are allowed; anything the project's settings would ask about is refused, since nobody can answer. Claude
       // Code ignores a project's allow list until you trust the folder, so it's passed along here.
@@ -44,8 +47,9 @@ const command = (dir, { say, build }) => {
         .concat("--allowedTools", allowed(dir))
         .concat("--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence")
         .concat(model ? ["--model", model] : [])
-    : // Trusts this folder and its hooks for this run only; your own Codex settings aren't changed.
-      ["codex", "exec", "--json", "--ephemeral", "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
+    : // Trusts this folder and its hooks for this run only; your own Codex settings aren't changed. Not --ephemeral:
+      // then a subagent can't start (seen in 0.180.0), so the session is in Codex's history.
+      ["codex", "exec", "--json", "--dangerously-bypass-hook-trust", "-s", "workspace-write"]
         .concat("-c", `projects={${JSON.stringify(dir)}={trust_level="trusted"}}`)
         .concat(model ? ["-m", model] : [], say);
 };

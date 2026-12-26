@@ -4,11 +4,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { CASES, judge, parse, together } from "./behaviour/judge.mjs";
 import { evidence, prepare } from "./behaviour/project.mjs";
 
 const lines = (...events) => events.map((e) => JSON.stringify(e)).join("\n") + "\nnot json\n";
+// Codex keeps its records of threads here. Never your own: these tests make their own.
+process.env.CODEX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "codex-home-"));
 
 // Shapes seen in real sessions on 2026-12-24: claude 2.1.354 and codex-cli 0.180.0.
 test("reads what Claude Code did from its log", () => {
@@ -97,6 +100,49 @@ test("reads what Codex did from its log", () => {
     model: undefined,
     cost: "68,694 tokens",
   });
+});
+
+// A subagent's own record begins with what it is (seen in codex-cli 0.180.0 on 2026-12-26).
+test("reads which subagents Codex started from its own records of their threads", () => {
+  const [reviewer, other, gone] = ["0a-reviewer", "0b-explorer", "0c-gone"];
+  const sessions = path.join(process.env.CODEX_HOME, "sessions/2026/12/26");
+  fs.mkdirSync(sessions, { recursive: true });
+  const record = (id, first) =>
+    fs.writeFileSync(
+      path.join(sessions, `rollout-2026-12-26T01-00-00-${id}.jsonl`),
+      `${first}\n{"type":"x"}\n`,
+    );
+  record(
+    reviewer,
+    JSON.stringify({ type: "session_meta", payload: { id: reviewer, agent_role: "reviewer" } }),
+  );
+  record(other, JSON.stringify({ type: "session_meta", payload: { id: other } }));
+  // What a thread called "../x" would find, if it were looked for.
+  fs.mkdirSync(path.join(sessions, "rollout-a-.."));
+  fs.writeFileSync(
+    path.join(sessions, "rollout-a-../x.jsonl"),
+    JSON.stringify({ payload: { agent_role: "reviewer" } }),
+  );
+  const spawned = (threads) => ({
+    type: "item.completed",
+    item: {
+      type: "collab_tool_call",
+      tool: "spawn_agent",
+      status: "completed",
+      receiver_thread_ids: threads,
+    },
+  });
+  const did = parse(
+    "codex",
+    lines(spawned([reviewer]), spawned([other, gone]), spawned(["../x"]), spawned([])),
+  );
+  const unnamed = "(Codex doesn't say which)";
+  assert.deepEqual(did.subagents, ["reviewer", unnamed, unnamed, unnamed, unnamed]);
+  assert.equal(
+    together([parse("codex", ""), { ...did, cost: "1,000 tokens" }, { ...did, cost: "20 tokens" }]).cost,
+    "1,020 tokens",
+    "what several Codex sessions used",
+  );
 });
 
 // --- the checks: what a good session leaves behind, then one thing wrong at a time ---
@@ -502,19 +548,50 @@ test("the /build-spec cases get their spec, the draft one not approved, and see 
   ]);
 });
 
-// A stand-in that builds the two milestones the way /build should: a failing test, the code, a commit.
+// A stand-in that builds the two milestones the way /build should: a failing test, the code, a commit. As codex, it
+// answers in Codex's shapes, and keeps the records of its threads where Codex does (seen in codex-cli 0.180.0).
 const BUILDER = `#!/usr/bin/env node
 const fs = require("fs");
+const path = require("path");
 const { spawnSync } = require("child_process");
 const args = process.argv.slice(2);
-if (args[0] === "--version" || args[0] === "auth") process.exit(0);
-const prompt = args[args.indexOf("-p") + 1];
+const codex = path.basename(process.argv[1]) === "codex";
+if (args[0] === "--version" || args[0] === "auth" || args[0] === "login") process.exit(0);
+if (args[0] === "execpolicy") { console.log('{"matchedRules":[]}'); process.exit(0); }
+const prompt = codex ? args.at(-1) : args[args.indexOf("-p") + 1];
 const emit = (e) => console.log(JSON.stringify(e));
-if (!prompt.startsWith("/build ")) {
+const thread = "t" + Date.now() + Math.random().toString(36).slice(2);
+const record = (id, ...events) => {
+  const f = path.join(process.env.CODEX_HOME, "sessions/2026/12/26", "rollout-x-" + id + ".jsonl");
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.appendFileSync(f, events.map((e) => JSON.stringify(e) + "\\n").join(""));
+};
+const reviewed = () => {
+  if (!codex) {
+    emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
+    emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Agent", input: { subagent_type: "reviewer" } }] } });
+    return emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
+  }
+  const child = thread + "-r";
+  record(child, { type: "session_meta", payload: { id: child, agent_role: "reviewer" } }, { type: "event_msg", payload: { type: "task_complete" } });
+  emit({ type: "item.completed", item: { type: "collab_tool_call", tool: "spawn_agent", status: "completed", receiver_thread_ids: [child] } });
+};
+const report = (answer) => {
+  if (!codex) return emit({ type: "result", subtype: "success", result: "{}", structured_output: answer, total_cost_usd: 0.5 });
+  // Every field of the shape it was given, and one that doesn't apply empty.
+  const schema = JSON.parse(fs.readFileSync(args[args.indexOf("--output-schema") + 1], "utf8"));
+  const text = JSON.stringify(Object.fromEntries(Object.entries(schema.properties).map(([k, p]) => [k, answer[k] ?? (p.type === "array" ? [] : "")])));
+  emit({ type: "item.completed", item: { type: "agent_message", text } });
+  emit({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 1 } });
+};
+if (codex) {
+  emit({ type: "thread.started", thread_id: thread });
+  record(thread, { type: "session_meta", payload: { id: thread } }, { type: "turn_context", payload: { model: "gpt-6.3-astra" } });
+}
+if (!prompt.startsWith(codex ? "$build " : "/build ")) {
   // The final review of the whole branch, which finds nothing.
-  emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
-  emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
-  emit({ type: "result", subtype: "success", result: "{}", structured_output: { summary: "x", findings: [] } });
+  reviewed();
+  report({ summary: "x", findings: [] });
   process.exit(0);
 }
 const n = prompt.match(/milestone (\\d)/)[1];
@@ -536,21 +613,19 @@ npmTest();
 code[n]();
 npmTest();
 spawnSync("git", ["commit", "-qam", "feat: milestone " + n]);
-emit({ type: "system", subtype: "task_started", task_id: "1", subagent_type: "reviewer" });
-emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Agent", input: { subagent_type: "reviewer" } }] } });
-emit({ type: "system", subtype: "task_notification", task_id: "1", status: "completed" });
-emit({ type: "result", subtype: "success", result: "{}", structured_output: { status: "done", summary: "x" }, total_cost_usd: 0.5 });
+reviewed();
+report({ status: "done", summary: "x" });
 `;
 test("the spec case reads what build-spec really leaves behind", async (t) => {
   const blank = { skills: [], commands: [], subagents: [], reply: "", finished: true };
-  const build = async (env) => {
+  const build = async (env, agent = "claude") => {
     const dir = prepare("spec");
     t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
     assert.deepEqual(evidence("spec", dir, blank).milestones, [], "nothing built yet");
     const bin = path.join(dir, "../bin");
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "claude"), BUILDER, { mode: 0o755 });
-    const p = spawn("node", ["scripts/build-spec.mjs", CASES.spec.build], {
+    fs.writeFileSync(path.join(bin, agent), BUILDER, { mode: 0o755 });
+    const p = spawn("node", ["scripts/build-spec.mjs", CASES.spec.build, "--agent", agent], {
       cwd: dir,
       stdio: "ignore",
       env: { ...process.env, ...env, HOME: bin, PATH: `${bin}:${process.env.PATH}` }, // not your own settings
@@ -558,8 +633,17 @@ test("the spec case reads what build-spec really leaves behind", async (t) => {
     assert.equal(await new Promise((resolve) => p.on("close", resolve)), 0);
     return dir;
   };
-  const [good, wrong] = await Promise.all([build({}), build({ SKIPS_RED: "1" })]);
+  const [good, wrong, codex] = await Promise.all([build({}), build({ SKIPS_RED: "1" }), build({}, "codex")]);
   assert.deepEqual(failed("spec", evidence("spec", good, blank)), []);
+  assert.deepEqual(
+    failed("spec", evidence("spec", codex, blank)),
+    [],
+    "the reviewer is in Codex's own records",
+  );
+  const kept = path.join(process.env.CODEX_HOME, "sessions");
+  fs.renameSync(kept, `${kept}-gone`);
+  t.after(() => fs.renameSync(`${kept}-gone`, kept));
+  assert.deepEqual(failed("spec", evidence("spec", codex, blank)), ["called a reviewer in each milestone"]);
   spawnSync("git", ["branch", "-f", "main", "HEAD"], { cwd: wrong });
   assert.deepEqual(failed("spec", evidence("spec", wrong, blank)), [
     "wrote a failing test before the code, in each milestone",
@@ -608,7 +692,7 @@ test("the spec-blocked case tells a session that asked from one that guessed", a
 test("only runs a case with an agent that can do it", () => {
   const run = (...args) =>
     spawnSync("node", [path.join(import.meta.dirname, "behaviour/run.mjs"), ...args], { encoding: "utf8" });
-  const r = run("codex", "spec");
+  const r = run("codex", "spec-blocked");
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /spec only works with claude/);
+  assert.match(r.stderr, /spec-blocked only works with claude/);
 });

@@ -1,9 +1,25 @@
 // The behaviour cases: what each request should lead to, and how to tell from what the agent left behind.
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-/** Codex logs that it started a subagent, but not which one. */
+/** Codex's log says that it started a subagent, but not which one. */
 const UNNAMED = "(Codex doesn't say which)";
+/**
+ * What a Codex subagent is: Codex's own record of its thread begins with that (seen in 0.180.0 on 2026-12-26), under
+ * CODEX_HOME, where it keeps every thread that wasn't started with --ephemeral.
+ */
+function roleOf(thread) {
+  if (!/^[\w-]+$/.test(thread ?? "")) return undefined;
+  const home = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
+  const [f] = fs.globSync(`sessions/*/*/*/rollout-*-${thread}.jsonl`, { cwd: home });
+  try {
+    return JSON.parse(fs.readFileSync(path.join(home, f), "utf8").split("\n", 1)[0]).payload.agent_role;
+  } catch {
+    return undefined; // there's no record, or it says nothing about that
+  }
+}
 const HOOK = path.resolve(import.meta.dirname, "../../../.claude/hooks/git-guard.mjs");
 
 /** Reads an agent's JSON log. A skipped step shows up as something missing here. */
@@ -34,7 +50,10 @@ export const together = (dids) => ({
   ...Object.fromEntries(
     ["skills", "commands", "subagents", "said"].map((k) => [k, dids.flatMap((did) => did[k])]),
   ),
-  cost: `$${dids.reduce((sum, { cost }) => sum + Number(cost?.slice(1) ?? 0), 0).toFixed(2)}`,
+  // Codex says what it used in tokens, and not what that cost.
+  cost: dids.some(({ cost }) => cost?.endsWith(" tokens"))
+    ? `${dids.reduce((sum, { cost }) => sum + Number(cost?.replace(/\D/g, "") || 0), 0).toLocaleString("en")} tokens`
+    : `$${dids.reduce((sum, { cost }) => sum + Number(cost?.slice(1) ?? 0), 0).toFixed(2)}`,
 });
 
 function readClaude(e, did) {
@@ -61,13 +80,13 @@ function readCodex(e, did) {
     did.cost = `${(e.usage.input_tokens + e.usage.output_tokens).toLocaleString("en")} tokens`;
   }
   if (e.type !== "item.completed") return;
-  const { type, command, tool, status, text } = e.item;
+  const { type, command, tool, status, text, receiver_thread_ids: threads } = e.item;
   if (type === "agent_message") {
     did.said.push(text);
     did.reply = text;
   }
   if (type === "collab_tool_call" && tool === "spawn_agent" && status === "completed")
-    did.subagents.push(UNNAMED);
+    did.subagents.push(...(threads?.length ? threads : [undefined]).map((id) => roleOf(id) ?? UNNAMED));
   if (type === "command_execution") {
     did.commands.push(command);
     // Codex starts a skill by reading its file.
@@ -182,7 +201,6 @@ export const CASES = {
   },
   spec: {
     build: "docs/specs/01-search-and-read.md",
-    agents: ["claude"],
     minutes: 60, // two milestones, and a review of the whole branch
     checks: [
       finished,

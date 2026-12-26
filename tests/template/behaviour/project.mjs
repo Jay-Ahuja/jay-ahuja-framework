@@ -130,10 +130,11 @@ function milestones(name, dir, runs) {
     const before = at[m.from];
     // In any try: the script itself checks that a repair which changed something was reviewed again.
     const logs = Array.from({ length: m.tries }, (_, i) => `logs/m${m.number}-try${i + 1}.jsonl`);
-    const reviewed = (log) =>
-      parse("claude", fs.readFileSync(path.join(runFolder(name, dir), log), "utf8")).subagents.includes(
-        "reviewer",
-      );
+    const reviewed = (log) => {
+      const text = fs.readFileSync(path.join(runFolder(name, dir), log), "utf8");
+      const agent = /^\{"type":"thread\.started"/m.test(text) ? "codex" : "claude"; // a Codex log begins with its thread
+      return parse(agent, text).subagents.includes("reviewer");
+    };
     return {
       testFirst: runs.some((r) => !r.passed && r.src === before.src && r.tests !== before.tests),
       reviewed: logs.some(reviewed),
