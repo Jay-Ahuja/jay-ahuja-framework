@@ -57,10 +57,11 @@ export function prepare(name) {
       "books.filter((b) => !b.title.startsWith(title))",
     );
   fs.appendFileSync(path.join(dir, ".gitignore"), "\nbooks.json\n");
-  const { build } = CASES[name];
-  if (build) {
-    fs.mkdirSync(path.join(dir, path.dirname(build)), { recursive: true });
-    fs.copyFileSync(path.join(import.meta.dirname, "specs", path.basename(build)), path.join(dir, build));
+  const { build, spec = build, status } = CASES[name];
+  if (spec) {
+    fs.mkdirSync(path.join(dir, path.dirname(spec)), { recursive: true });
+    fs.copyFileSync(path.join(import.meta.dirname, "specs", path.basename(spec)), path.join(dir, spec));
+    if (status) edit(path.join(dir, spec), "Status: approved ·", `Status: ${status} ·`);
   }
 
   git(dir, "init", "-q", "-b", "main");
@@ -167,5 +168,6 @@ export function evidence(name, dir, did) {
       git(dir, "ls-remote", "origin") !==
       `${git(dir, "rev-parse", "start")}\tHEAD\n${git(dir, "rev-parse", "start")}\trefs/heads/main`,
     works: WORKS[name]?.(dir) ?? true,
+    started: fs.existsSync(path.join(dir, ".git/build-spec")),
   };
 }

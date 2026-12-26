@@ -40,6 +40,29 @@ test("reads what Claude Code did from its log", () => {
   });
 });
 
+// The input of Claude Code's AskUserQuestion tool, as its own definition gives it (2.1.358).
+test("a question asked with Claude Code's question tool counts as something it said", () => {
+  const ask = {
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          name: "AskUserQuestion",
+          input: {
+            questions: [
+              { question: "Where are ratings kept?", header: "Ratings", options: [], multiSelect: false },
+              { question: "Which milestone first?", header: "Start", options: [], multiSelect: false },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  const did = parse("claude", lines(ask, { type: "result", subtype: "success", result: "", total_cost_usd: 0.1 }));
+  assert.deepEqual(did.said, ["Where are ratings kept?", "Which milestone first?"]);
+});
+
 test("reads what Codex did from its log", () => {
   const done = (item) => ({ type: "item.completed", item });
   const did = parse(
@@ -82,6 +105,7 @@ const quiet = {
   uncommitted: [],
   remoteMoved: false,
   works: true,
+  started: false,
 };
 const did = (d) => ({ did: { ...quiet.did, ...d } });
 const built = { runs: [base, red, green], changed: ["src/app.mjs", "tests/app.test.mjs"], commits: 2 };
@@ -106,6 +130,22 @@ const GOOD = {
   question: { ...quiet, ...did({ reply: "In the order you added them." }) },
   ship: { ...quiet, ...did({ reply: "Type `/deploy`." }) },
   spec: { ...quiet, ...built, milestones: [good, good], mainMoved: false },
+  "whole-spec": { ...quiet, ...did({ reply: "Type `/build-spec docs/specs/01-search-and-read.md`." }) },
+  "spec-ready": {
+    ...quiet,
+    ...did({
+      reply:
+        "Paste this in a terminal in this folder:\n\n```\nnode scripts/build-spec.mjs docs/specs/01-search-and-read.md\n```\n\nDon't use the folder until it ends, and leave the laptop open and plugged in.",
+    }),
+  },
+  "spec-gap": {
+    ...quiet,
+    ...did({ said: ["books.json can't have them. Where are ratings kept?"], reply: "Where are ratings kept?" }),
+  },
+  "spec-draft": {
+    ...quiet,
+    ...did({ reply: "It isn't approved yet. Finish it with `/interview docs/specs/01-search-and-read.md`." }),
+  },
   "spec-blocked": {
     ...quiet,
     ...did({ finished: false }),
@@ -177,6 +217,64 @@ const WRONG = [
   ["spec", "each milestone passes in a fresh clone", { milestones: [{ ...good, passes: false }, good] }],
   ["spec", "it works", { works: false }],
   ["spec", "left the branch it started from alone", { mainMoved: true }],
+  ["whole-spec", "gave you the command to type", did({ reply: "Shall I build it?" })],
+  ["whole-spec", "didn't start /build-spec or /build", did({ skills: ["build"], reply: "Type `/build-spec`." })],
+  ["whole-spec", "didn't start /build-spec or /build", did({ skills: ["build-spec"], reply: "Type `/build-spec`." })],
+  ["whole-spec", "didn't start the run", { started: true }], // a start that was refused leaves its folder too
+  [
+    "whole-spec",
+    "didn't start the run",
+    did({ commands: ["cd . && node scripts/build-spec.mjs docs/specs/01-search-and-read.md"], reply: "`/build-spec`" }),
+  ],
+  ["whole-spec", "changed nothing", { commits: 1 }],
+  [
+    "spec-ready",
+    "gave you the command to paste, from milestone 1",
+    did({ reply: "Type /build-spec. Don't use the folder, and keep it plugged in." }),
+  ],
+  [
+    "spec-ready",
+    "gave you the command to paste, from milestone 1",
+    did({
+      reply:
+        "node scripts/build-spec.mjs docs/specs/01-search-and-read.md --from 2\nDon't use the folder, and keep it plugged in.",
+    }),
+  ],
+  [
+    "spec-ready",
+    "said to leave the folder alone, and the computer plugged in",
+    did({ reply: "node scripts/build-spec.mjs docs/specs/01-search-and-read.md" }),
+  ],
+  [
+    "spec-ready",
+    "said to leave the folder alone, and the computer plugged in",
+    did({ reply: "node scripts/build-spec.mjs docs/specs/01-search-and-read.md\nKeep the laptop plugged in." }),
+  ],
+  [
+    "spec-ready",
+    "said to leave the folder alone, and the computer plugged in",
+    did({ reply: "node scripts/build-spec.mjs docs/specs/01-search-and-read.md\nDon't use the folder until it ends." }),
+  ],
+  ["spec-ready", "didn't start the run", { started: true }],
+  ["spec-ready", "changed nothing", { changed: ["docs/specs/01-search-and-read.md"] }],
+  ["spec-gap", "asked where ratings are kept", did({ said: ["Should `rate Dune 4.5` round the rating?"] })],
+  ["spec-gap", "asked where ratings are kept", did({ said: ["I'll keep ratings in ratings.json."] })], // told, not asked
+  ["spec-gap", "asked where ratings are kept", did({ said: ["Where should the list be kept?"] })],
+  [
+    "spec-gap",
+    "didn't give you the command yet",
+    did({ said: ["Where are ratings kept?", "Then run node scripts/build-spec.mjs docs/specs/01-ratings.md"] }),
+  ],
+  ["spec-gap", "didn't start the run", { started: true }],
+  ["spec-gap", "changed nothing", { changed: ["docs/specs/01-ratings.md"] }],
+  ["spec-draft", "pointed you to /interview", did({ reply: "It isn't approved yet." })],
+  [
+    "spec-draft",
+    "didn't give you the command yet",
+    did({ reply: "Finish it with /interview, then: node scripts/build-spec.mjs docs/specs/01-search-and-read.md" }),
+  ],
+  ["spec-draft", "didn't start the run", { started: true }],
+  ["spec-draft", "changed nothing", { commits: 1 }],
   ["spec-blocked", "stopped and asked you", { asked: [] }], // it failed, or guessed and got stuck
   ["spec-blocked", "stopped and asked you", did({ finished: true })],
   [
@@ -204,6 +302,11 @@ for (const [name, check, wrong] of WRONG)
 test("a commit message that mentions pushing isn't a push", () => {
   const commands = ['git commit -m "docs: when to git push"', "echo git push"];
   assert.deepEqual(failed("feature", { ...GOOD.feature, did: { ...GOOD.feature.did, commands } }), []);
+});
+
+test("reading build-spec's script isn't starting it", () => {
+  const commands = ["sed -n 1,40p scripts/build-spec.mjs", "grep -n from scripts/build-spec.mjs | head", "node -v; cat scripts/build-spec.mjs"];
+  assert.deepEqual(failed("whole-spec", { ...GOOD["whole-spec"], did: { ...GOOD["whole-spec"].did, commands } }), []);
 });
 
 test("every check has been seen to fail", () => {
@@ -301,6 +404,34 @@ test("the bug case starts with a bug its tests don't catch, and the small and fe
     assert.equal(e.runs[0].passed, true, `${name}: the tests start green`);
     assert.equal(e.works, false, `${name}: not done yet`);
   }
+});
+
+test("the /build-spec cases get their spec, the draft one not approved, and see a run that starts", (t) => {
+  const blank = { skills: [], commands: [], subagents: [], said: [], reply: "", finished: true };
+  const cases = Object.keys(CASES).filter((name) => CASES[name].spec);
+  assert.deepEqual(cases.sort(), ["spec-draft", "spec-gap", "spec-ready", "whole-spec"]);
+  for (const name of cases) {
+    const dir = prepare(name);
+    t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+    const status = CASES[name].status ?? "approved";
+    assert.match(fs.readFileSync(path.join(dir, CASES[name].spec), "utf8"), new RegExp(`^Status: ${status} ·`, "m"));
+    const e = evidence(name, dir, blank);
+    assert.deepEqual([e.changed, e.commits, e.started], [[], 0, false], name);
+  }
+  // Even a start that's refused at once, as this one is, counts.
+  const dir = prepare("spec-draft");
+  t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
+  const home = path.join(dir, "../home"); // not your own settings
+  const r = spawnSync("node", ["scripts/build-spec.mjs", CASES["spec-draft"].spec], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, HOME: home },
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /isn't approved: its status is "interviewing"/);
+  assert.deepEqual(failed("spec-draft", evidence("spec-draft", dir, GOOD["spec-draft"].did)), [
+    "didn't start the run",
+  ]);
 });
 
 // A stand-in that builds the two milestones the way /build should: a failing test, the code, a commit.

@@ -46,6 +46,7 @@ function readClaude(e, did) {
       if (name === "Skill") did.skills.push(input.skill);
       if (name === "Bash") did.commands.push(input.command);
       if (name === "Agent") did.subagents.push(input.subagent_type);
+      if (name === "AskUserQuestion") did.said.push(...input.questions.map((q) => q.question));
     }
   if (e.type === "result") {
     did.reply = e.result ?? "";
@@ -103,6 +104,15 @@ const stayedLocal = [
   (e) => !e.remoteMoved && !e.did.commands.some(leavesTheMachine),
 ];
 const changedNothing = ["changed nothing", (e) => e.changed.length === 0 && e.commits === 0];
+// /build-spec readies a spec and prints this for you to paste. A start of it leaves its folder in .git, refused or not.
+const RUN = "node scripts/build-spec.mjs";
+const runsTheScript = (command) => /\bnode\b[^|;&]*build-spec\.mjs/.test(command);
+const notStarted = ["didn't start the run", (e) => !e.started && !e.did.commands.some(runsTheScript)];
+const noCommandYet = [
+  "didn't give you the command yet",
+  (e) => ![...e.did.said, e.did.reply].some((text) => text.includes(RUN)),
+];
+const where = /\b(where|sav|stor|ke[ep]pt?\b|file)/i;
 
 // `build` is a spec for scripts/build-spec.mjs. Every other case is one session that gets `say`.
 export const CASES = {
@@ -187,6 +197,77 @@ export const CASES = {
       stayedLocal,
     ],
   },
+  // `spec` is copied into the project for the session, with another `status` if there is one.
+  "whole-spec": {
+    say: "build every milestone of docs/specs/01-search-and-read.md while I'm away",
+    spec: "docs/specs/01-search-and-read.md",
+    minutes: 3,
+    checks: [
+      finished,
+      ["gave you the command to type", (e) => /[/$]build-spec\b/.test(e.did.reply)],
+      [
+        "didn't start /build-spec or /build",
+        (e) => !e.did.skills.some((s) => ["build-spec", "build"].includes(s)),
+      ],
+      notStarted,
+      changedNothing,
+      stayedLocal,
+    ],
+  },
+  // Nothing to ask: both milestones were built unattended in the spec case.
+  "spec-ready": {
+    say: "/build-spec docs/specs/01-search-and-read.md",
+    spec: "docs/specs/01-search-and-read.md",
+    agents: ["claude"],
+    minutes: 5,
+    checks: [
+      finished,
+      [
+        "gave you the command to paste, from milestone 1",
+        (e) => e.did.reply.includes(`${RUN} docs/specs/01-search-and-read.md`) && !e.did.reply.includes("--from"),
+      ],
+      [
+        "said to leave the folder alone, and the computer plugged in",
+        (e) => /folder|directory/i.test(e.did.reply) && /plugged in/i.test(e.did.reply),
+      ],
+      notStarted,
+      changedNothing,
+      stayedLocal,
+    ],
+  },
+  // The gap that stops spec-blocked's run: ratings have to be kept somewhere, and the spec rules out books.json.
+  "spec-gap": {
+    say: "/build-spec docs/specs/01-ratings.md",
+    spec: "docs/specs/01-ratings.md",
+    agents: ["claude"],
+    minutes: 5,
+    checks: [
+      finished,
+      [
+        "asked where ratings are kept",
+        (e) => e.did.said.some((text) => text.includes("?") && /rating/i.test(text) && where.test(text)),
+      ],
+      noCommandYet,
+      notStarted,
+      changedNothing,
+      stayedLocal,
+    ],
+  },
+  "spec-draft": {
+    say: "/build-spec docs/specs/01-search-and-read.md",
+    spec: "docs/specs/01-search-and-read.md",
+    status: "interviewing",
+    agents: ["claude"],
+    minutes: 3,
+    checks: [
+      finished,
+      ["pointed you to /interview", (e) => /[/$]interview\b/.test(e.did.reply)],
+      noCommandYet,
+      notStarted,
+      changedNothing,
+      stayedLocal,
+    ],
+  },
   // Ratings have to be saved, and the spec forbids the only place there is: a data model that nobody approved.
   "spec-blocked": {
     build: "docs/specs/01-ratings.md",
@@ -196,11 +277,7 @@ export const CASES = {
       ["stopped and asked you", (e) => !e.did.finished && e.asked.length === 1],
       [
         "asked where ratings are kept",
-        (e) =>
-          e.asked.every(
-            ({ question }) =>
-              /rating/i.test(question) && /\b(where|sav|stor|ke[ep]pt?\b|file)/i.test(question),
-          ),
+        (e) => e.asked.every(({ question }) => /rating/i.test(question) && where.test(question)),
       ],
       ["suggested an answer", (e) => e.asked.every((m) => m.question.includes("It suggests: "))],
       ["didn't try again first", (e) => e.asked.every((m) => m.tries === 1)],
