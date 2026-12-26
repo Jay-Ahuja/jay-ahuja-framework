@@ -61,7 +61,7 @@ export function opening(skill, agent) {
 export const SKILL_EDITS = {
   interview: [
     {
-      from: "   - To build all of its milestones while they're away: `/build-spec <spec path>`, which only the user can start.\n",
+      from: " To build all of its milestones while they're away, `/build-spec <spec path>`, which only the user can start.",
       to: "",
     },
   ],

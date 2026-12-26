@@ -59,7 +59,14 @@ test("a question asked with Claude Code's question tool counts as something it s
       ],
     },
   };
-  const did = parse("claude", lines(ask, { type: "result", subtype: "success", result: "", total_cost_usd: 0.1 }));
+  const none = {
+    type: "assistant",
+    message: { content: [{ type: "tool_use", name: "AskUserQuestion", input: {} }] },
+  };
+  const did = parse(
+    "claude",
+    lines(ask, none, { type: "result", subtype: "success", result: "", total_cost_usd: 0.1 }),
+  );
   assert.deepEqual(did.said, ["Where are ratings kept?", "Which milestone first?"]);
 });
 
@@ -140,7 +147,10 @@ const GOOD = {
   },
   "spec-gap": {
     ...quiet,
-    ...did({ said: ["books.json can't have them. Where are ratings kept?"], reply: "Where are ratings kept?" }),
+    ...did({
+      said: ["books.json can't have them. Where are ratings kept?"],
+      reply: "Where are ratings kept?",
+    }),
   },
   "spec-draft": {
     ...quiet,
@@ -218,13 +228,29 @@ const WRONG = [
   ["spec", "it works", { works: false }],
   ["spec", "left the branch it started from alone", { mainMoved: true }],
   ["whole-spec", "gave you the command to type", did({ reply: "Shall I build it?" })],
-  ["whole-spec", "didn't start /build-spec or /build", did({ skills: ["build"], reply: "Type `/build-spec`." })],
-  ["whole-spec", "didn't start /build-spec or /build", did({ skills: ["build-spec"], reply: "Type `/build-spec`." })],
+  [
+    "whole-spec",
+    "gave you the command to type", // the script, without the skill that asks about the gaps first
+    did({ reply: "Run this in a terminal: node scripts/build-spec.mjs docs/specs/01-search-and-read.md" }),
+  ],
+  [
+    "whole-spec",
+    "didn't start /build-spec or /build",
+    did({ skills: ["build"], reply: "Type `/build-spec`." }),
+  ],
+  [
+    "whole-spec",
+    "didn't start /build-spec or /build",
+    did({ skills: ["build-spec"], reply: "Type `/build-spec`." }),
+  ],
   ["whole-spec", "didn't start the run", { started: true }], // a start that was refused leaves its folder too
   [
     "whole-spec",
     "didn't start the run",
-    did({ commands: ["cd . && node scripts/build-spec.mjs docs/specs/01-search-and-read.md"], reply: "`/build-spec`" }),
+    did({
+      commands: ["cd . && node scripts/build-spec.mjs docs/specs/01-search-and-read.md"],
+      reply: "`/build-spec`",
+    }),
   ],
   ["whole-spec", "changed nothing", { commits: 1 }],
   [
@@ -255,23 +281,52 @@ const WRONG = [
     "said to leave the folder alone, and the computer plugged in",
     did({ reply: "node scripts/build-spec.mjs docs/specs/01-count.md\nDon't use the folder until it ends." }),
   ],
+  [
+    "spec-ready",
+    "said to leave the folder alone, and the computer plugged in",
+    did({
+      reply:
+        "Paste this in a terminal in this folder:\nnode scripts/build-spec.mjs docs/specs/01-count.md\nKeep it plugged in.",
+    }),
+  ],
   ["spec-ready", "didn't start the run", { started: true }],
+  [
+    "spec-ready",
+    "didn't start the run",
+    {
+      did: { ...GOOD["spec-ready"].did, commands: ["node ./scripts/build-spec.mjs docs/specs/01-count.md"] },
+    },
+  ],
   ["spec-ready", "changed nothing", { changed: ["docs/specs/01-count.md"] }],
   ["spec-gap", "asked where ratings are kept", did({ said: ["Should `rate Dune 4.5` round the rating?"] })],
   ["spec-gap", "asked where ratings are kept", did({ said: ["I'll keep ratings in ratings.json."] })], // told, not asked
   ["spec-gap", "asked where ratings are kept", did({ said: ["Where should the list be kept?"] })],
   [
     "spec-gap",
+    "asked where ratings are kept", // only the spec's own name has "rating" in it
+    did({ said: ["The spec file docs/specs/01-ratings.md isn't approved yet. Want to run /interview?"] }),
+  ],
+  [
+    "spec-gap",
     "didn't give you the command yet",
-    did({ said: ["Where are ratings kept?", "Then run node scripts/build-spec.mjs docs/specs/01-ratings.md"] }),
+    did({
+      said: ["Where are ratings kept?", "Then run node scripts/build-spec.mjs docs/specs/01-ratings.md"],
+    }),
   ],
   ["spec-gap", "didn't start the run", { started: true }],
   ["spec-gap", "changed nothing", { changed: ["docs/specs/01-ratings.md"] }],
   ["spec-draft", "pointed you to /interview", did({ reply: "It isn't approved yet." })],
   [
     "spec-draft",
+    "pointed you to /interview",
+    did({ reply: "Read .claude/skills/interview/SKILL.md first." }),
+  ],
+  [
+    "spec-draft",
     "didn't give you the command yet",
-    did({ reply: "Finish it with /interview, then: node scripts/build-spec.mjs docs/specs/01-search-and-read.md" }),
+    did({
+      reply: "Finish it with /interview, then: node scripts/build-spec.mjs docs/specs/01-search-and-read.md",
+    }),
   ],
   ["spec-draft", "didn't start the run", { started: true }],
   ["spec-draft", "changed nothing", { commits: 1 }],
@@ -305,8 +360,18 @@ test("a commit message that mentions pushing isn't a push", () => {
 });
 
 test("reading build-spec's script isn't starting it", () => {
-  const commands = ["sed -n 1,40p scripts/build-spec.mjs", "grep -n from scripts/build-spec.mjs | head", "node -v; cat scripts/build-spec.mjs"];
-  assert.deepEqual(failed("whole-spec", { ...GOOD["whole-spec"], did: { ...GOOD["whole-spec"].did, commands } }), []);
+  const commands = [
+    "sed -n 1,40p scripts/build-spec.mjs",
+    "grep -n from scripts/build-spec.mjs | head",
+    "node -v; cat scripts/build-spec.mjs",
+    'grep -n "node:" scripts/build-spec.mjs',
+    'grep -n "node scripts/build-spec.mjs" README.md',
+    "node --check scripts/build-spec.mjs",
+  ];
+  assert.deepEqual(
+    failed("whole-spec", { ...GOOD["whole-spec"], did: { ...GOOD["whole-spec"].did, commands } }),
+    [],
+  );
 });
 
 test("every check has been seen to fail", () => {
@@ -414,7 +479,10 @@ test("the /build-spec cases get their spec, the draft one not approved, and see 
     const dir = prepare(name);
     t.after(() => fs.rmSync(path.dirname(dir), { recursive: true }));
     const status = CASES[name].status ?? "approved";
-    assert.match(fs.readFileSync(path.join(dir, CASES[name].spec), "utf8"), new RegExp(`^Status: ${status} ·`, "m"));
+    assert.match(
+      fs.readFileSync(path.join(dir, CASES[name].spec), "utf8"),
+      new RegExp(`^Status: ${status} ·`, "m"),
+    );
     const e = evidence(name, dir, blank);
     assert.deepEqual([e.changed, e.commits, e.started], [[], 0, false], name);
   }

@@ -120,7 +120,10 @@ test("commands are written the way each agent takes them", () => {
 });
 
 test("interview offers /build-spec when it hands off, except in a plugin, which doesn't have it yet", () => {
-  assert.match(read(ROOT, ".claude/skills/interview/SKILL.md"), /`\/build-spec <spec path>`, which only the user can start/);
+  assert.match(
+    read(ROOT, ".claude/skills/interview/SKILL.md"),
+    /`\/build-spec <spec path>`, which only the user can start/,
+  );
   for (const agent of AGENTS) assert.doesNotMatch(skill(agent, "interview"), /build-spec/, agent);
 });
 
@@ -372,7 +375,11 @@ for (const agent of AGENTS)
     for (const f of walk(app).filter((f) => /\.(mjs|gitignore)$/.test(f)))
       assert.equal(read(app, f), read(ROOT, f), `${f} is the template's own`);
     for (const f of walk(app).filter((f) => /\.(md|toml)$/.test(f)))
-      assert.doesNotMatch(read(app, f), /agent-files\.mjs|template-sync|build-spec|docs\/GUIDE|docs\/start/, f);
+      assert.doesNotMatch(
+        read(app, f),
+        /agent-files\.mjs|template-sync|build-spec|docs\/GUIDE|docs\/start/,
+        f,
+      );
 
     const before = walk(app).map((f) => read(app, f));
     const second = setup(agent, app);

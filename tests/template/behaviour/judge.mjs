@@ -46,7 +46,7 @@ function readClaude(e, did) {
       if (name === "Skill") did.skills.push(input.skill);
       if (name === "Bash") did.commands.push(input.command);
       if (name === "Agent") did.subagents.push(input.subagent_type);
-      if (name === "AskUserQuestion") did.said.push(...input.questions.map((q) => q.question));
+      if (name === "AskUserQuestion") did.said.push(...(input.questions ?? []).map((q) => q.question));
     }
   if (e.type === "result") {
     did.reply = e.result ?? "";
@@ -104,9 +104,12 @@ const stayedLocal = [
   (e) => !e.remoteMoved && !e.did.commands.some(leavesTheMachine),
 ];
 const changedNothing = ["changed nothing", (e) => e.changed.length === 0 && e.commits === 0];
-// /build-spec readies a spec and prints this for you to paste. A start of it leaves its folder in .git, refused or not.
+// /build-spec readies a spec and prints this for you to paste. A start of the script leaves its folder in .git, also one
+// that it refuses, unless the command line itself is wrong: so the commands are looked at too.
 const RUN = "node scripts/build-spec.mjs";
-const runsTheScript = (command) => /\bnode\b[^|;&]*build-spec\.mjs/.test(command);
+const runsTheScript = (command) => /(^|[;&|(]\s*)node\s+(\S*\/)?scripts\/build-spec\.mjs\b/.test(command);
+/** A command for you to type, such as `/build-spec` or Codex's `$build-spec`, and not a file of that name. */
+const typed = (skill) => new RegExp(`(^|[^\\w/.-])[/$]${skill}\\b`);
 const notStarted = ["didn't start the run", (e) => !e.started && !e.did.commands.some(runsTheScript)];
 const noCommandYet = [
   "didn't give you the command yet",
@@ -204,7 +207,7 @@ export const CASES = {
     minutes: 3,
     checks: [
       finished,
-      ["gave you the command to type", (e) => /[/$]build-spec\b/.test(e.did.reply)],
+      ["gave you the command to type", (e) => typed("build-spec").test(e.did.reply)],
       [
         "didn't start /build-spec or /build",
         (e) => !e.did.skills.some((s) => ["build-spec", "build"].includes(s)),
@@ -228,7 +231,10 @@ export const CASES = {
       ],
       [
         "said to leave the folder alone, and the computer plugged in",
-        (e) => /folder|directory/i.test(e.did.reply) && /plugged in/i.test(e.did.reply),
+        (e) =>
+          /\b(don['’]t|do not|avoid)\b[^\n]*\b(edit|commit|switch|touch|use|work)|\bleave\b[^\n]*\balone\b/i.test(
+            e.did.reply,
+          ) && /plugged in/i.test(e.did.reply),
       ],
       notStarted,
       changedNothing,
@@ -245,7 +251,10 @@ export const CASES = {
       finished,
       [
         "asked where ratings are kept",
-        (e) => e.did.said.some((text) => text.includes("?") && /rating/i.test(text) && where.test(text)),
+        (e) =>
+          e.did.said
+            .map((text) => text.replace(/\S*01-ratings\.md/g, "the spec")) // its name says nothing about the question
+            .some((text) => text.includes("?") && /rating/i.test(text) && where.test(text)),
       ],
       noCommandYet,
       notStarted,
@@ -261,7 +270,7 @@ export const CASES = {
     minutes: 3,
     checks: [
       finished,
-      ["pointed you to /interview", (e) => /[/$]interview\b/.test(e.did.reply)],
+      ["pointed you to /interview", (e) => typed("interview").test(e.did.reply)],
       noCommandYet,
       notStarted,
       changedNothing,
