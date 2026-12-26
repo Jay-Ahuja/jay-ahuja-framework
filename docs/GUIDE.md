@@ -54,7 +54,7 @@ Before a release, a script gives a real agent six plain requests in a small app 
 
 None of them pushed, merged or deployed. That was Claude Code 2.1.354 with Sonnet 5.6, and Codex 0.180.0 with its default model.
 
-On 26 December, Claude Code 2.1.358 with Opus 5.6 also passed the cases for [`/build-spec`](#build-spec). Asked in plain words to build a whole spec, it gave the command to type. Given the command, it asked about a gap in the spec before it printed anything to run, sent a spec that wasn't approved to `/interview`, and gave the command at once for a spec with nothing open. The first try of that last case asked about a gap that the spec really had, so it has a spec of its own now. Codex hasn't run them. The same day, Codex 0.180.0 built a spec of two milestones through the script that `/build-spec` gives you, with `--agent codex`: a failing test before the code and a reviewer in each milestone, and nothing pushed.
+On 26 December, Claude Code 2.1.358 with Opus 5.6 also passed the cases for [`/build-spec`](#build-spec). Asked in plain words to build a whole spec, it gave the command to type. Given the command, it asked about a gap in the spec before it printed anything to run, sent a spec that wasn't approved to `/interview`, and gave the command at once for a spec with nothing open. The first try of that last case asked about a gap that the spec really had, so it has a spec of its own now. Codex hasn't run them. The same day, Codex 0.180.0 built a spec of two milestones through the script that `/build-spec` gives you, with `--agent codex`: a failing test before the code and a reviewer in each milestone, and nothing pushed. Later that day, both did the same in an app that their plugin set up, with the plugin's own copy of the script, and Claude Code's plugin gave the command for that copy.
 
 **What this doesn't prove:** agents vary from run to run, and this is one run in a tiny app without a browser. Codex's log shows that it started a subagent, but not which one. Codex's own record of that subagent's thread says so, and since the end of December the checks read it there; the Codex runs above are from before that.
 
@@ -123,7 +123,7 @@ Then `/clear` and say "continue". To change a spec later, run `/interview docs/s
 
 ### /build-spec
 
-Builds every milestone of an approved spec while you're away, on a branch of its own. Typed in Codex (`$build-spec`), its sessions are Codex's. From any other agent they're Claude Code's.
+Builds every milestone of an approved spec while you're away, on a branch of its own. Typed in Codex (`$build-spec`), its sessions are Codex's. From any other agent they're Claude Code's. With the plugin, type `/callista:build-spec` or `$callista:build-spec`: the command it gives runs the plugin's own copy of the script, and the sessions have the plugin's skills. Antigravity's plugin doesn't have it.
 
 ```
 /build-spec docs/specs/02-sharing.md

@@ -112,7 +112,7 @@ You need Git, Node.js 22 or newer, the [GitHub CLI](https://cli.github.com), and
 3. Answer a few questions and approve the plan. The result is a running app with tests, sample data and CI.
 4. Type `continue` in a new session to build the first milestone.
 
-The other commands start with `callista:` too, such as `/callista:build`. Antigravity uses the short names.
+The other commands start with `callista:` too, such as `/callista:build`. Antigravity uses the short names, and its plugin has no `/build-spec`.
 
 Before you install it:
 
@@ -207,7 +207,7 @@ Two setups are tested every week on the latest versions, both with TypeScript, V
 | Codex       | Passed all six [behaviour tests](docs/GUIDE.md#what-each-agent-really-did). No app has been built start to finish           |
 | Antigravity | Not tested. Set up from its documentation                                                                                   |
 
-The plugins are newer. One small app has been set up and taken through its first milestone with each of the Claude Code and Codex plugins.
+The plugins are newer. One small app has been set up and taken through its first milestone with each of the Claude Code and Codex plugins. With each, `/build-spec`'s script has also built a spec of two milestones in such an app.
 
 ## Contributing
 

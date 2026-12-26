@@ -252,7 +252,7 @@ Deleting the folder forgets the run. The branch and its commits stay.
 **Codex and plugins**
 
 - [x] AC25: Every unit criterion from AC1 to AC22 also passes with the fake `codex`, and AC4 passes with the real one. [unit, e2e]
-- [ ] AC26: The Claude Code and Codex plugins contain the skill and the script, and the command the skill prints works in an app that was set up by the plugin. [unit, e2e]
+- [x] AC26: The Claude Code and Codex plugins contain the skill and the script, and the command the skill prints works in an app that was set up by the plugin. [unit, e2e]
 
 **Before release**
 
@@ -275,7 +275,7 @@ Tracer bullets: milestone 1 is the thinnest run that really works. Every milesto
 
 AC27 comes after milestone 5 at the earliest, and before the release.
 
-**Built so far:** milestones 1 to 7 (2026-12-26). Next: `/build docs/specs/01-unattended-build.md milestone 8`.
+**Built so far:** milestones 1 to 8 (2026-12-26). Next: AC27, by hand before the release: in an app of your own, type `/build-spec <a spec with 4 milestones or more>` and paste the command it gives you.
 
 ## Risks and assumptions
 
@@ -336,6 +336,14 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 - `-c developer_instructions=…` adds to the session's instructions, and `$build` in the prompt starts the skill.
 - **The case `spec` passed with the real Codex** and its default model, on the code of milestone 7 before its review: both milestones test-first, a reviewer in each that its own record names, everything committed and nothing pushed, in 264 seconds and 1,308,525 tokens. Codex warned on stderr that it refuses every approval, as it should here. A session that ran `npm test && git add … && git commit …` got 128 from the sandbox, and then ran `git add` and `git commit` on their own, which git-guard's rules let out.
 
+**Seen with the plugins** (Claude Code 2.1.358 with Opus 5.6, and Codex 0.180.0, 2026-12-26, milestone 8)
+
+- **With `--setting-sources project`, a headless Claude Code session has none of your installed plugins.** `--plugin-dir <folder>` loads that one: its skills as `callista:<skill>`, its agent as `callista:reviewer`, and its hooks. In such a session, with Haiku, git-guard refused `git commit --no-verify`, and nothing was committed.
+- **Claude Code writes out `${CLAUDE_SKILL_DIR}`.** Typed `/callista:build-spec`, a session gave the command with the plugin's own copy of the script, by its full path. Its reply said that no `--from` was needed, which the behaviour check first took for a `--from`. It reads the command itself now.
+- **Codex has no `--plugin-dir`.** It loads a plugin from its own folder, `plugins/cache/<marketplace>/<plugin>/<version>` in `CODEX_HOME`, where `codex plugin add` copies the plugin's folder as it is. `-c 'plugins={"callista@callista"={enabled=true}}'` turns it on for one session, also without a `config.toml` and with `--ignore-user-config`. The dotted form, `-c 'plugins."callista@callista".enabled=true'`, doesn't. `codex debug prompt-input` shows which skills a session gets, without calling the API.
+- **The case `spec` passed in an app that each plugin set up,** with the plugin's copy of the script: in Claude Code with Opus 5.6 in 225 seconds and for $2.19, and in Codex with its default model in 267 seconds and 1,366,217 tokens. Both milestones test-first, a reviewer in each, everything committed and nothing pushed. Codex's first session said that it used `callista:build`. Its sandbox refused a `git add`, so that try left work uncommitted, and the repair committed it.
+- **A Codex session can write its call in single quotes:** `{cmd:'cat .env.git-guard-check'}`. That's the check the plugin's skills make first, which git-guard must refuse. The script read it as "a command", and listed it as refused. It reads both quotes now, and leaves that check out (decision 99).
+
 **Assumptions, unverified until a real run** (1 to 7 are verified, see above; 8 and 9 are settled)
 
 1. A Claude Code session started with `--json-schema` and `--output-format stream-json` puts its structured answer in the last event. Breaks at: milestone 1.
@@ -376,7 +384,10 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 36. The script reads a Codex reviewer, the model and the usage limit from the records in `CODEX_HOME`. A session can't write there in the sandbox, but a command outside it could, such as the hooks of a `git commit` (assumption 34), and leave a reviewer's record that no reviewer wrote. Breaks at: a session that does.
 37. `--ignore-user-config` leaves out all of your `~/.codex/config.toml`, not only what it allows: also the provider (`model_provider`), the reasoning effort and where the sign-in is kept. The script passes on only the model. Someone who needs one of the others passes the start condition, and then the first session fails or works differently. Breaks at: the first such user.
 38. Every `.rules` file in `.codex/rules/` counts as the project's, as it does for Codex, also one that git ignores and nobody committed. A rule kept out of git then allows its commands in this checkout only. Breaks at: the first project with such a file.
-39. A Codex command is in the record as the `cmd` of a `tools.exec_command` call in the `exec` tool's JavaScript (seen in 0.180.0). With another shape, a command a hook refused is listed as "a command", with the hook's reason. Breaks at: a newer Codex that calls its tools another way.
+39. A Codex command is in the record as the `cmd` of a `tools.exec_command` call in the `exec` tool's JavaScript, in double or single quotes (seen in 0.180.0). With another shape, a command a hook refused is listed as "a command", with the hook's reason. Breaks at: a newer Codex that calls its tools another way.
+40. Codex keeps a plugin it installed in `plugins/cache/<marketplace>/<plugin>/<version>` in `CODEX_HOME`, and names it `<plugin>@<marketplace>` (seen in 0.180.0). The plugin's copy of the script works its name out from where it is, and doesn't start elsewhere. Breaks at: a Codex that keeps its plugins another way.
+41. The command that a run prints to go on names the copy of the script in the folder of that version of the plugin. An update can take that folder away, and then the command can't find the script. The plugins' pages say to ask `/build-spec` for the command again. Breaks at: the first update while a run is stopped.
+42. Nothing changes the plugin's files during a run. An update does, and so would a session that writes there: then the run stops without a repair (decision 98). Claude Code may update a plugin by itself when a session starts. Breaks at: the first plugin that updates during a run.
 
 ## Decision log
 
@@ -476,6 +487,13 @@ AC27 comes after milestone 5 at the earliest, and before the release.
 | 91 | Commands that need a port or the network, with Codex? | A rule each, which `/build-spec` asks you about. In the sandbox nothing may listen on a port (seen in 0.180.0), so a session couldn't run the browser tests otherwise. | agent |
 | 92 | A command a hook refused, with Codex? | It's listed with the hook's reason, read from the thread's own record, and gets no line: a rule can't allow what a hook forbids. | agent |
 | 93 | Which of your own Codex rules allow something? | Every `prefix_rule` and `network_rule` whose decision isn't `prompt`, `forbidden` or `deny`, wherever it is in the file, also inside a list or another call. | agent |
+| 94 | Which script does a plugin's `/build-spec` give you? | The copy in its own skill folder: an app that a plugin set up has no `scripts/build-spec.mjs`. Claude Code writes out `${CLAUDE_SKILL_DIR}` in the command, and Codex is told to write out `<skill>`. For a run that has started before, the flags come from its report, and the script stays this one. | agent |
+| 95 | Which skills do the sessions of a plugin's copy get? | Its plugin's: Claude Code's get `--plugin-dir` with the plugin's folder and start `/callista:build`, and Codex's get `-c plugins={…}` with the plugin's name and start `$callista:build`. With `--setting-sources project`, a session has none of your installed plugins (seen in 2.1.358). A reviewer counts when it's the plugin's own: `callista:reviewer` in Claude Code, and in Codex the app's `reviewer`, which the plugin's setup adds. | agent |
+| 96 | A plugin's copy with the other agent? | A copy is for its own plugin's agent, which is also what it runs without `--agent`. With the other one, or for a run that had it, it doesn't start, and says to use the command that the other plugin gives. | agent |
+| 97 | A Codex copy outside Codex's folder of plugins? | It doesn't start: Codex loads a plugin only from there, and the name that turns it on comes from the path. | agent |
+| 98 | What if the plugin's files change during a run? | The run stops without a repair, as when a session changes the agents' files: they are the skills and the hook that every session gets. The script compares every file of the plugin, links too, but not `.DS_Store`. | agent |
+| 99 | The check that git-guard is on, in a run with Codex's plugin? | It isn't listed as refused: the plugin's skills run `cat .env.git-guard-check` first, and git-guard must refuse it. A line that does more than that is listed. | agent |
+| 100 | Antigravity's plugin? | No `/build-spec`: the script runs only Claude Code and Codex sessions, and those can't load Antigravity's plugin. Its AGENTS.md and `/interview` don't mention it. | agent |
 
 ## Open questions
 
