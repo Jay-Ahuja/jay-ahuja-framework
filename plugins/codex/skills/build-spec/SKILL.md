@@ -78,7 +78,7 @@ Then say, in a few short lines:
 
 - Until the run ends, the folder is its own: don't edit, commit or switch branches here.
 - Leave the computer on and plugged in, and a laptop open. It keeps a Mac awake, but a closed lid still puts it to sleep.
-- It runs on the account `claude` (or `codex`) is signed in to, with your usual model (`--model` changes it), for up to 8 hours (`--hours`).
+- It runs on the account `codex` is signed in to, with your usual model (`--model` changes it), for up to 8 hours (`--hours`).
 - Ctrl+C stops it safely, and the same command goes on from there.
 - At the end it prints a summary and a link to its report. The work is on the branch `build-spec/<spec name>`, for you to look at and merge. It never pushes.
 

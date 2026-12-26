@@ -149,7 +149,7 @@ for (const agent of ["claude", "codex"])
     const text = skill(agent, "build-spec");
     const flags = agent === "claude" ? "[--from <n>]" : "--agent codex [--from <n>]"; // its script is for one agent
     assert.ok(text.includes(`\nnode "${dir}/scripts/build-spec.mjs" <spec path> ${flags}\n`));
-    assert.doesNotMatch(text, agent === "claude" ? /--agent|Codex's/ : /Claude Code's/);
+    assert.doesNotMatch(text, agent === "claude" ? /--agent|Codex's|`codex`/ : /Claude Code's|`claude`/);
     // Claude Code puts the folder in for ${CLAUDE_SKILL_DIR} in a skill's text, not in its description.
     const [, description] = /^description: (.*)$/m.exec(text);
     assert.doesNotMatch(description, /build-spec\.mjs|CLAUDE_SKILL_DIR|<skill>/);
@@ -535,6 +535,22 @@ test("the build stops when the text an edit replaces has changed, and writes not
     read(dir, "plugins/claude/skills/bootstrap-project/SKILL.md"),
     skill("claude", "bootstrap-project"),
   );
+});
+
+test("the build stops when an edit has no text for one of the plugins that has the skill, and writes nothing", (t) => {
+  const dir = copyOfTemplate(t);
+  change(
+    path.join(dir, "scripts/template/plugin-edits.mjs"),
+    "export const SKILL_EDITS = {",
+    'export const SKILL_EDITS = {\n  "explain-code": [{ from: "Explain how a piece of code works", to: { claude: "a", codex: "b" } }],',
+  );
+  const r = build(dir);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(
+    r.stderr,
+    /explain-code\/SKILL\.md.*no text for antigravity.*Explain how a piece of code works/s,
+  );
+  assert.equal(read(dir, "plugins/claude/skills/explain-code/SKILL.md"), skill("claude", "explain-code"));
 });
 
 test("the build stops when an app's own file mentions one that's only in the template", (t) => {

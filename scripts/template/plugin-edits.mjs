@@ -76,6 +76,13 @@ export const SKILL_EDITS = {
   // ${CLAUDE_SKILL_DIR} in the text of a skill, not in its description.
   "build-spec": [
     {
+      from: "- It runs on the account `claude` (or `codex`) is signed in to,",
+      to: {
+        claude: "- It runs on the account `claude` is signed in to,",
+        codex: "- It runs on the account `codex` is signed in to,",
+      },
+    },
+    {
       from: "then prints the one command that runs scripts/build-spec.mjs in your own terminal.",
       to: "then prints the one command that runs its script in your own terminal.",
     },

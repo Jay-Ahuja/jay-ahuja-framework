@@ -55,7 +55,12 @@ function applyEdits(file, text, edits, agent) {
       throw new Error(
         `${file}: scripts/template/plugin-edits.mjs replaces this text, which is there ${times} times instead of once:\n    ${from.trim()}`,
       );
-    text = text.replace(from, () => (typeof to === "string" ? to : to[agent]));
+    const into = typeof to === "string" ? to : to[agent];
+    if (into === undefined)
+      throw new Error(
+        `${file}: scripts/template/plugin-edits.mjs has no text for ${agent} in place of this:\n    ${from.trim()}`,
+      );
+    text = text.replace(from, () => into);
   }
   return text;
 }
