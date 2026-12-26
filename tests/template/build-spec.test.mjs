@@ -488,9 +488,8 @@ ${questions}
 function pluginCopy(agent, dir, where) {
   const cache = path.join(dir, "home/.codex/plugins/cache");
   const root =
-    { installed: path.join(cache, "callista/callista", VERSION), elsewhere: path.join(dir, "plugin") }[
-      where
-    ] ?? path.join(cache, where); // somewhere else in Codex's folder
+    { installed: path.join(cache, "local/callista", VERSION), elsewhere: path.join(dir, "plugin") }[where] ??
+    path.join(cache, where); // somewhere else in Codex's folder
   fs.cpSync(path.join(ROOT, "plugins", agent), root, { recursive: true });
   const script = path.join(root, "skills/build-spec/scripts/build-spec.mjs");
   fs.copyFileSync(SCRIPT, script);
@@ -2121,7 +2120,8 @@ const suite = (agent) => () => {
       if (codex) {
         // Codex leaves out your own config.toml, where you turned the plugin on (seen in 0.180.0).
         assert.equal(s.args[s.args.indexOf("--ignore-user-config")], "--ignore-user-config");
-        assert.equal(s.args[s.args.indexOf('plugins={"callista@callista"={enabled=true}}') - 1], "-c");
+        // <plugin>@<marketplace>, from where it's installed.
+        assert.equal(s.args[s.args.indexOf('plugins={"callista@local"={enabled=true}}') - 1], "-c");
       } else {
         // Claude Code leaves out the plugins of your own settings, and loads this one for the session.
         assert.equal(s.args[s.args.indexOf("--setting-sources") + 1], "project");
@@ -2213,6 +2213,7 @@ const suite = (agent) => () => {
       ["a new one", (root) => `mkdir '${root}/skills/x' && echo x > '${root}/skills/x/SKILL.md'`],
       ["one that's gone", (root) => `rm '${root}/skills/debug/SKILL.md'`],
       ["a link to nowhere", (root) => `ln -s nowhere '${root}/skills/link'`],
+      ["all of it", (root) => `rm -r '${root}'`], // as an update could do
     ]) {
       const { run, state, git, plugin } = setup(t, { plugin: true });
       const plan = {
@@ -2229,8 +2230,40 @@ const suite = (agent) => () => {
         m.problems[0],
       );
       assert.equal(git("show", `${FAILED}:m1.txt`), "1", "its work is put aside");
+      assert.ok(
+        r.stdout.includes(
+          `The Callista plugin in ${plugin.root} is outside Git, so it's still changed. Install it again before you go on.`,
+        ),
+        `${what}\n${r.stdout}`,
+      );
     }
   });
+
+  only("codex")(
+    "the Codex plugin's copy doesn't start when Codex has a newer version of the plugin, whose skills its sessions would get",
+    async (t) => {
+      // Codex gives a session the newest version it has, by its numbers (seen in 0.180.0, with three).
+      const beside = (plugin, version) =>
+        fs.cpSync(path.join(ROOT, "plugins/codex"), path.join(plugin.root, "..", version), {
+          recursive: true,
+        });
+      const older = setup(t, { plugin: true });
+      for (const version of ["0.0.1", "4.0.10"]) beside(older.plugin, version);
+      assert.equal((await older.run([SPEC])).status, 0, "older ones don't matter");
+      const { run, git, plugin } = setup(t, { plugin: true });
+      beside(plugin, "10.0.0"); // before 4.1.0 as text
+      const r = await run([SPEC]);
+      assert.equal(r.status, 1, r.stdout + r.stderr);
+      assert.ok(
+        r.stderr.startsWith(
+          `Not started. Codex gives its sessions the skills of the newest version of a plugin that it has, 10.0.0 in ${path.dirname(plugin.root)}, and this copy of the script is ${VERSION}'s.`,
+        ),
+        r.stderr,
+      );
+      assert.equal(r.sessions.length, 0);
+      assert.equal(git("branch", "--list", BRANCH), "");
+    },
+  );
 
   test("says what's still changed after it stopped for a guard", async (t) => {
     const local = "echo {} > .claude/settings.local.json";
@@ -2487,6 +2520,36 @@ const suite = (agent) => () => {
     assert.equal(r.sessions.length, 1);
     assert.equal(git("show", `${FAILED}:more.txt`), "more");
     assert.equal((await run()).status, 0, "you've seen it now");
+  });
+
+  test("after a run was cut off, it doesn't go on before you saw that its session changed the plugin", async (t) => {
+    const project = setup(t, { plugin: true });
+    const { git, run, plugin } = project;
+    await cutOff(project, `${LEFT} && echo more >> '${plugin.root}/skills/build/SKILL.md'`);
+    const r = await run();
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(r.stderr.startsWith("Not started. Its work is on the branch "), r.stderr);
+    assert.ok(
+      r.stderr.includes(
+        `The Callista plugin in ${plugin.root} is outside Git, so it's still changed. Install it again before you go on.`,
+      ),
+      r.stderr,
+    );
+    assert.equal(r.sessions.length, 1);
+    assert.equal(git("show", `${FAILED}:more.txt`), "more");
+    const plan = { 1: reviewedBy(REVIEWER), 2: reviewedBy(REVIEWER), review: reviewedBy(REVIEWER) };
+    assert.equal((await run([SPEC], { plan })).status, 0, "you've seen it now");
+
+    // An update since then is another folder, which the plugin as it was says nothing about.
+    const updated = setup(t, { plugin: true });
+    await cutOff(updated, `${LEFT} && echo more >> '${updated.plugin.root}/skills/build/SKILL.md'`);
+    const newer = path.join(path.dirname(updated.plugin.root), "99.0.0");
+    fs.cpSync(path.join(ROOT, "plugins", agent), newer, { recursive: true });
+    fs.copyFileSync(SCRIPT, path.join(newer, "skills/build-spec/scripts/build-spec.mjs"));
+    fs.writeFileSync(path.join(newer, "skills/new.md"), "what the update added\n");
+    const script = path.join(newer, "skills/build-spec/scripts/build-spec.mjs");
+    const r2 = await updated.run([SPEC], { plan, script });
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
   });
 
   test("after a run was cut off, it says which other branches have moved", async (t) => {
@@ -3670,6 +3733,16 @@ const suite = (agent) => () => {
         },
         [],
       ],
+      // A reason that names something else isn't that check, whatever command it's found with.
+      [
+        {
+          input: { command: PROBE },
+          hook: 'git-guard: "git commit --no-verify -m x" skips the pre-commit checks (--no-verify)',
+          quote: "'",
+          alone: true,
+        },
+        [],
+      ],
       [
         {
           input: { command: `${PROBE}; cat .env` },
@@ -3680,7 +3753,8 @@ const suite = (agent) => () => {
       ],
     ];
     const first = refused.map(([r]) => r);
-    const listed = refused.filter(([r]) => r.input.command !== PROBE);
+    const check = `git-guard: "${PROBE}" prints a .env file, which holds secrets`;
+    const listed = refused.filter(([r]) => r.hook !== check);
     const plan = { 1: [{ refused: first, reviewer: null }, { refused: [first[0], asked("npm run late")] }] };
     const r = await run([SPEC], { plan });
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -3747,7 +3821,11 @@ const suite = (agent) => () => {
       `cat .env "it's"`,
       `No line allows this: a hook forbids it (git-guard: "cat .env it's" prints a .env file, which holds secrets)`,
     );
-    assert.ok(!list.includes(`\n  ${PROBE}\n`), list);
+    assert.ok(!found.some((f) => f.why.includes(`(${check})`)), list);
+    no(
+      PROBE,
+      'No line allows this: a hook forbids it (git-guard: "git commit --no-verify -m x" skips the pre-commit checks (--no-verify))',
+    );
     assert.ok(
       fs
         .readFileSync(path.join(ROOT, "plugins/codex/skills/build/SKILL.md"), "utf8")
@@ -4435,6 +4513,28 @@ const suite = (agent) => () => {
     const again = await yours.run([SPEC]);
     assert.equal(again.status, 0, again.stdout + again.stderr);
     assert.deepEqual(prompts(again), ["milestone 1", "milestone 2", "review", "review"]);
+
+    // Nor the plugin, in an app that it set up.
+    const theirs = setup(t, { plugin: true });
+    const change = `echo more >> '${theirs.plugin.root}/skills/build/SKILL.md'`;
+    const plan = { 1: reviewedBy(REVIEWER), 2: reviewedBy(REVIEWER) };
+    const r3 = await theirs.run([SPEC], {
+      plan: { ...plan, ...reviewing({}, { ...reviewedBy(REVIEWER), run: change }) },
+    });
+    assert.equal(r3.status, 1, r3.stdout + r3.stderr);
+    assert.ok(
+      r3.stdout.includes(
+        `Stopped at the final review. The fixes of the final review can't be undone:\n  - It changed the Callista plugin in ${theirs.plugin.root}.`,
+      ),
+      r3.stdout,
+    );
+    assert.ok(
+      r3.stdout.includes(
+        `The Callista plugin in ${theirs.plugin.root} is outside Git, so it's still changed. Install it again before you go on.`,
+      ),
+      r3.stdout,
+    );
+    assert.equal(theirs.state().review.status, "stopped");
   });
 
   test("a final review stops, and puts nothing back, when the branch was switched during its checks", async (t) => {

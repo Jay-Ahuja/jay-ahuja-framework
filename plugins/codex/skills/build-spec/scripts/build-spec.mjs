@@ -317,7 +317,13 @@ const own = plugin ? `${plugin.name}:` : ""; // in front of the names of its ski
  */
 function pluginFiles() {
   const lines = [];
-  (function look(dir) {
+  try {
+    look(plugin.root);
+  } catch (e) {
+    return `unreadable: ${e.code ?? e.message}`; // gone, as an update can make it, or a file nobody may read
+  }
+  return digest(lines.join("\n"));
+  function look(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const f = path.join(dir, e.name);
       if (e.isDirectory()) look(f);
@@ -326,10 +332,13 @@ function pluginFiles() {
         lines.push(`${path.relative(plugin.root, f)}\0${fs.lstatSync(f).mode}\0${what}`);
       }
     }
-  })(plugin.root);
-  return digest(lines.join("\n"));
+  }
 }
-let pluginWas; // that digest when the run started
+let pluginWas; // that digest when the run started, or when the milestone that was cut off began
+/** Whether the plugin isn't what it was. Git can't undo that, as with your own settings. */
+const pluginMoved = () => plugin !== undefined && pluginWas !== undefined && pluginFiles() !== pluginWas;
+const pluginStill = () =>
+  `The Callista plugin in ${plugin.root} is outside Git, so it's still changed. Install it again before you go on.`;
 
 let child; // what's running now
 /**
@@ -855,7 +864,7 @@ function readCodex(text, only) {
   const subagents = spawned.map(thread);
   record.reviewed = subagents.some(
     (events) =>
-      events.find((e) => e.type === "session_meta")?.payload?.agent_role === "reviewer" &&
+      events.find((e) => e.type === "session_meta")?.payload?.agent_role === AGENTS.codex.reviewer &&
       of(events, "task_complete").some((e) => !e.payload.error),
   );
   const theirs = (key) =>
@@ -910,7 +919,9 @@ function readCodex(text, only) {
     }),
   );
   // The check of the plugin's Codex skills that git-guard is on, which it must refuse, isn't something to allow.
-  const toAllow = hooked.filter(({ command }) => command !== GUARD_CHECK);
+  const toAllow = hooked.filter(
+    ({ command, why }) => command !== GUARD_CHECK || !why.endsWith(GUARD_REFUSED),
+  );
   record.refused = [...asked.map((command) => codexRefusal(command)), ...forbidden, ...toAllow];
   return record;
 }
@@ -919,6 +930,7 @@ const asJson = (literal) =>
   `"${literal.slice(1, -1).replace(/\\([^])|"/g, (all, c) => (c === undefined ? '\\"' : c === "'" ? "'" : all))}"`;
 /** What the plugin's Codex skills run first, to see that git-guard refuses it (scripts/template/plugin-edits.mjs). */
 const GUARD_CHECK = "cat .env.git-guard-check";
+const GUARD_REFUSED = `a hook forbids it (git-guard: "${GUARD_CHECK}" prints a .env file, which holds secrets)`;
 /** A string literal as Rust writes it for debugging, without its quotes and escapes, such as \\" and \\u{1b}. */
 const unrust = (literal) =>
   literal
@@ -1165,7 +1177,7 @@ function guardsChanged(m) {
   if (approval(fileNow(spec)) !== approval(fileAt(m.from, spec)))
     found.add(`the approved packages in ${spec}`);
   for (const what of checksChanged(m.from, changed)) found.add(what);
-  if (plugin && pluginFiles() !== pluginWas) found.add(`the Callista plugin in ${plugin.root}`);
+  if (pluginMoved()) found.add(`the Callista plugin in ${plugin.root}`);
   return [...found];
 }
 
@@ -1473,6 +1485,7 @@ function setAside(m) {
     digest(fileNow(LOCAL)) === local
       ? ""
       : `Git ignores ${LOCAL}, so it's still changed. Look at it before you go on.`,
+    pluginMoved() ? pluginStill() : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1861,6 +1874,7 @@ function begin(m) {
   // It's `open` for as long as its work is on the run's branch and isn't done. That has what a next start needs to know
   // when this one is cut off: how things were before the work began.
   const open = { ignored: [...known], local, others: [...others] };
+  if (plugin) open.plugin = { root: plugin.root, files: pluginWas }; // a new version is a new folder
   Object.assign(m, { status: "building", open, from: git("rev-parse", "HEAD") });
   Object.assign(m, { checks: [], problems: [], decisions: [], refused: [], warnings: [] });
   Object.assign(m, { findings: [], screenshots: [] });
@@ -1947,13 +1961,18 @@ async function finalReview() {
   keepScreenshots(r);
   if (r.problems.length) {
     const aside = putAside(r);
-    const yours = digest(fileNow(LOCAL)) !== local; // Git doesn't keep it, so that can't be undone
+    const yours = digest(fileNow(LOCAL)) !== local || pluginMoved(); // Git doesn't keep those, so can't undo them
     if (r.open || yours) {
       r.status = "stopped"; // the next start puts it aside, if it's still here, and then reviews again
-      const still =
-        yours && !aside.includes(LOCAL)
-          ? `\n\nGit ignores ${LOCAL}, so it's still changed. Look at it before you go on.`
-          : "";
+      const still = [
+        digest(fileNow(LOCAL)) !== local && !aside.includes(LOCAL)
+          ? `Git ignores ${LOCAL}, so it's still changed. Look at it before you go on.`
+          : "",
+        pluginMoved() && !aside.includes(pluginStill()) ? pluginStill() : "",
+      ]
+        .filter(Boolean)
+        .map((line) => `\n\n${line}`)
+        .join("");
       stop(
         `The fixes of the final review can't be ${yours ? "undone" : "kept"}:\n  - ${r.problems.join("\n  - ")}\n\n${aside}${still}`,
       );
@@ -2078,6 +2097,22 @@ if (plugin?.agent === "codex") {
       `Codex loads a plugin only from its own folder of plugins, ${cache}, and this copy of the script is in ${plugin.root}. Install Callista's plugin for Codex, and use the command that $${plugin.name}:build-spec gives you.`,
     );
   plugin.key = `${name}@${marketplace}`;
+  // And of those it has, the newest version, by its numbers (seen in 0.180.0, with three).
+  const numbers = (v) => (/^\d+(\.\d+)*$/.test(v) ? v.split(".").map(Number) : undefined);
+  const after = (a, b) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++)
+      if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    return false;
+  };
+  const newest = fs
+    .readdirSync(path.dirname(plugin.root), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && numbers(e.name) && numbers(version))
+    .map((e) => e.name)
+    .reduce((a, b) => (after(numbers(b), numbers(a)) ? b : a), version);
+  if (newest !== version)
+    stop(
+      `Codex gives its sessions the skills of the newest version of a plugin that it has, ${newest} in ${path.dirname(plugin.root)}, and this copy of the script is ${version}'s. Use the command that $${plugin.name}:build-spec gives you.`,
+    );
 }
 const startOver = (what) =>
   `${what}, delete ${git("branch", "--list", branch) ? `the branch ${branch} and ` : ""}the folder ${folder}.${
@@ -2127,6 +2162,7 @@ if (earlier) {
     const cutOff = open.status === "building";
     open.status = "stopped";
     [state, known, local] = [earlier, new Set(open.open.ignored), open.open.local];
+    if (open.open.plugin?.root === plugin?.root) pluginWas = open.open.plugin?.files;
     const moved = movedBranches(
       new Map(open.open.others),
       `\nSince ${open.number ? "that milestone" : "the final review"} began, other branches have moved or are gone`,
@@ -2135,7 +2171,7 @@ if (earlier) {
     save(); // or work of yours would be put aside too, when this start is refused and you commit something
     state = undefined;
     // Your own settings may be what the session made of them, and nobody has seen that yet.
-    if (open.open || digest(fileNow(LOCAL)) !== local) stop(where);
+    if (open.open || digest(fileNow(LOCAL)) !== local || pluginMoved()) stop(where);
     const what = open.number ? `milestone ${open.number}` : "the final review";
     say(`the run was ${cutOff ? "cut off" : "stopped"} at ${what}. ${where}`);
   }
